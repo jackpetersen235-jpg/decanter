@@ -77,7 +77,7 @@ identically), and IPv6 (`::1` is configured and dead-port connects refuse in 0.0
 `winemetal.dll`. `WineInstaller.installMsyncEngine()` grafts back the base bundle's `winemetal.so`
 plus DXMT's real 73478-byte `winemetal.dll`. ⚠️ That runs a wine-11 unixlib inside a wine-10
 engine — unsupported ABI mix, and one GPU error/recovery was observed. Suspect it first if
-graphics get unstable; fallback lives in `Backups/wine11-*/`.
+graphics get unstable; the old fallback, `Backups/wine11-*/`, was deleted on 2026-11-26.
 
 ## 3. The frame spikes — FIXED
 
@@ -208,7 +208,7 @@ work at the hang point.
 **Accepted trade (user's choice):** a pause on load, smooth 60 fps afterwards.
 
 **Untested:** whether wine 11 hangs at the same rate. `recoveryCount` now makes that an objective
-per-hour comparison rather than anecdote. Fallback: `Backups/wine11-*/`.
+per-hour comparison rather than anecdote. (The `Backups/wine11-*/` fallback was deleted on 2026-11-26.)
 
 ## 5. MetalFX — semantics people get wrong
 

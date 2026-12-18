@@ -51,17 +51,20 @@ wine-7.7 engine at `~/Library/Application Support/Mythic/Engine/wine`, and
 | `~/Library/Application Support/Decanter/Bottles/Steam-Mythic` | 435 MB | Leftover experiment — **safe to delete** |
 | `~/Library/Application Support/CrossOver/Bottles/Steam` | 2.8 GB | Old CrossOver bottle. **Sekiro was MOVED OUT of it** (not copied). Safe to delete |
 
-## 4. Backups — one-command rollback
+## 4. Backups
 
 `~/Library/Application Support/Decanter/Backups/`
 
+The July 16 rollback (`RESTORE-20260716-220653.sh`, the `Steam-Wine11` prefix snapshot,
+`Sekiro.app`, configs) and the old engine snapshots were deleted on
+2026-11-26: four months on, restoring July would undo
+everything since, and they held only ~2.4 GB of real data (the rest was shared with the live prefix).
+
 | Item | What |
 |---|---|
-| **`RESTORE-20260716-220653.sh`** | 🔑 **Run this to roll everything back** |
-| `Steam-Wine11-20260716-220653/` | Full 16 GB prefix snapshot (APFS clone) |
 | `sekiro-saves-20260716-220653/` | `S0000.sl2` — **real copy**, not a clone |
-| `Sekiro.app-20260716-220653/` | App + launcher |
-| `GraphicsConfig-…xml`, `bottles-….json`, `ShaderCache-…/`, `launcher-….sh` | Config snapshots |
+| `dxmt-official-0.80/` | Pristine DXMT 0.80, what `Scripts/sekiro/dxmt-swap.sh restore` reinstalls |
+| `sekiro-launcher-*.sh` | Earlier launchers that `Sekiro.app`'s comments name as revert points |
 
 Snapshots use `cp -Rc` (APFS clone): 16 GB in **1.4 s**, ~0 extra disk.
 

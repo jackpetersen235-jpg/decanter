@@ -107,7 +107,7 @@ Data at runtime: `~/Library/Application Support/Decanter/`
   Measured under real gameplay: `wineserver` **39.9% → ~7.9% avg** (median 6.3%, only 2.8% of
   samples >20%). See GAMING-STACK.md §2/§2b and docs/OVERNIGHT-FINDINGS.md.
   ⚠️ The DXMT `winemetal.so` graft is a wine-11 unixlib inside a wine-10 engine — unsupported ABI
-  mix; suspect it first if graphics get unstable. Fallback: `Backups/wine11-20260718-121514/`.
+  mix; suspect it first if graphics get unstable. Its fallback, `Backups/wine11-20260718-121514/`, was deleted on 2026-11-26 (the setup assistant re-downloads the engine).
 
 ### Still open
 - `Steam-Mythic` prefix + the CrossOver bottle (~3.2 GB total) are leftovers, safe to delete.
@@ -343,6 +343,24 @@ opens by itself (nothing launches it after setup); the helper note says `wine-10
   wins there too — and ran the installer. `GameScanner.isSteamItself` now keeps them out of the scan,
   and `resolvedGame`/`directLaunchTarget` ignore a stored one, so such a bottle is a plain Steam
   launcher. Repro: a big SteamSetup.exe alone in `drive_c/Program Files/X/`, then `--scan-games`.
+- **Quit Steam reaches the prefix Steam actually runs in** (fixed 2026-12-17, a friend's 1.2.3).
+  The friend made a bottle "mycellium" for a new game: a separate, empty prefix. Steam (in "Games")
+  hung at "Update complete, launching Steam…", and Quit Steam on mycellium only shut down
+  mycellium's prefix → DEC-E09, window stuck. Now `performQuitSteam` reads each running Steam's
+  `WINEPREFIX` (`runningSteamPrefixes`, KERN_PROCARGS2) and also quits that bottle's prefix
+  (`bottlesToQuit`) — unless any game is open, then it names the bottle and leaves it. Measured in a
+  scratch home: Quit on a Steam-less bottle stopped the other prefix's Steam (2 clients → 0); with a
+  stand-in game open it left Steam running with that message. `wineHelperNames` now includes
+  Steam's own programs, so SteamSetup.exe no longer counts as "a game is running".
+  Also measured that day: a fresh Steam on Decanter's engine downloads the Dec 2026 client and opens
+  its window (45 s / 90 s), so the hang was the friend's machine (a leftover Steam process is the
+  usual cause), not a Steam update that breaks the engine. And Launch Steam with Steam already
+  running in another prefix brings that Steam forward instead of starting a second one.
+- **A bottle with no Steam points at the one that has it** (`steamHome(otherThan:)`): "Steam is
+  already set up in X — install the game there", a Go to X button, and "Install Steam Here Anyway"
+  demoted. A per-game bottle is a second Windows setup with a second Steam and sign-in.
+- **Xcode 27.3: `xcrun --show-sdk-path` without `--sdk` returns the CLT SDK, then can't read its
+  version.** `make_app.sh` now falls back to `xcrun --sdk macosx` when the default is unreadable.
 - **Whisky.app is sandboxed** → its Wine lives under
   `~/Library/Containers/com.isaacmarovitz.Whisky/Data/Library/Application Support/...`.
   The non-sandboxed path is still used by the manually-installed WhiskyWine (see INVENTORY).

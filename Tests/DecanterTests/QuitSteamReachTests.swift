@@ -1,0 +1,62 @@
+import XCTest
+@testable import Decanter
+
+/// Quit Steam used to shut down only the selected bottle's prefix. A friend (2026-12-17) made a
+/// bottle with its own prefix for a new game while Steam ran in another one: Quit Steam there
+/// reported "[DEC-E09] Steam is still running, but not in mycellium's prefix" and the stuck Steam
+/// window stayed. Quit now also reaches the prefix Steam is actually running in.
+final class QuitSteamReachTests: XCTestCase {
+
+    private func bottle(_ name: String, prefix: String) -> Bottle {
+        Bottle(name: name, url: URL(fileURLWithPath: "/tmp/home/Bottles/\(prefix)", isDirectory: true))
+    }
+
+    func testFindsTheBottleWhosePrefixRunsSteam() {
+        // Arrange: Steam runs in "Games", shared by two bottles; Quit was pressed on mycellium
+        let games = bottle("Games", prefix: "Games"), peggle = bottle("Peggle Deluxe", prefix: "Games")
+        let mycellium = bottle("mycellium", prefix: "mycellium")
+
+        // Act
+        let owners = AppModel.bottlesToQuit(steamPrefixes: ["/tmp/home/Bottles/Games"],
+                                            in: [games, peggle, mycellium], excluding: mycellium)
+
+        // Assert: one bottle per prefix, never the one already quit
+        XCTAssertEqual(owners.map(\.name), ["Games"])
+    }
+
+    func testIgnoresThePrefixAlreadyQuitAndOnesNoBottleOwns() {
+        // Arrange
+        let games = bottle("Games", prefix: "Games")
+
+        // Act: Steam in the quit bottle's own prefix (case differs, as APFS allows) and in a
+        // prefix Decanter doesn't manage
+        let owners = AppModel.bottlesToQuit(steamPrefixes: ["/tmp/home/Bottles/GAMES", "/elsewhere/prefix"],
+                                            in: [games], excluding: games)
+
+        // Assert
+        XCTAssertEqual(owners.map(\.name), [])
+    }
+
+    func testABottleWithoutSteamIsPointedAtTheOneThatHasIt() {
+        // Arrange: Steam lives in "Games" (plain launcher) and its game bottles; mycellium is new
+        let games = bottle("Games", prefix: "Games")
+        var peggle = bottle("Peggle Deluxe", prefix: "Games")
+        peggle.settings.steamArguments = "-silent -applaunch 3480"
+        let mycellium = bottle("mycellium", prefix: "mycellium")
+        let installed: (Bottle) -> Bool = { $0.name != "mycellium" }
+
+        // Act
+        let home = AppModel.steamHome(otherThan: mycellium, in: [peggle, games, mycellium], isSteamInstalled: installed)
+        let none = AppModel.steamHome(otherThan: mycellium, in: [mycellium], isSteamInstalled: installed)
+
+        // Assert: the plain Steam bottle, not a game bottle; nothing when no other bottle has Steam
+        XCTAssertEqual(home?.name, "Games")
+        XCTAssertNil(none)
+    }
+
+    func testSteamsInstallerIsNotCountedAsAGame() {
+        XCTAssertTrue(AppModel.isWineHelper(#"C:\users\x\Downloads\SteamSetup.exe"#))
+        XCTAssertTrue(AppModel.isWineHelper(#"C:\windows\system32\services.exe"#))
+        XCTAssertFalse(AppModel.isWineHelper(#"C:\Program Files (x86)\Steam\steamapps\common\Mycelium\Mycelium.exe"#))
+    }
+}

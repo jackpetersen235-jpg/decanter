@@ -27,6 +27,13 @@ fi
 # not found" (first hit 2026-11-05, after the macOS 27.2 / CLT 27.2 update). The CLT keep the 26.x
 # SDKs beside it, and the app targets macOS 14, so fall back to the newest of those. Skipped when
 # the toolchain has the plugin (full Xcode) or SDKROOT is already set.
+# Xcode 27.3 (2026-12): `xcrun --show-sdk-path` without `--sdk` answered with the Command Line Tools'
+# MacOSX.sdk, which xcrun then could not read ("unable to lookup item 'SDKVersion'"), so every step
+# below failed. Ask for the macOS SDK by name instead whenever the default one is unreadable.
+if [ -z "${SDKROOT:-}" ] && ! xcrun --show-sdk-version >/dev/null 2>&1; then
+  export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+  echo "▸ Default SDK unreadable — building against $(basename "$SDKROOT")"
+fi
 PLUGINS="$(dirname "$(xcrun -f swift)")/../lib/swift/host/plugins"
 SDK_MAJOR="$(xcrun --show-sdk-version | cut -d. -f1)"
 if [ -z "${SDKROOT:-}" ] && [ "$SDK_MAJOR" -ge 27 ] && ! ls "$PLUGINS" 2>/dev/null | grep -qi swiftui; then

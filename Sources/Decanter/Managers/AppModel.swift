@@ -632,10 +632,13 @@ final class AppModel: ObservableObject {
         }
         // Escape hatch for a Steam that will not stay quit, and the headless test for quitSteam.
         //   Decanter.app/Contents/MacOS/Decanter --quit-steam
-        if CommandLine.arguments.contains("--quit-steam") {
+        // `--quit-steam "<bottle>"` quits from that one bottle only, exactly as its Quit Steam button.
+        if let q = CommandLine.arguments.firstIndex(of: "--quit-steam") {
+            let only = CommandLine.arguments.count > q + 1 && !CommandLine.arguments[q + 1].hasPrefix("--")
+                ? CommandLine.arguments[q + 1] : nil
             Task {
                 var any = false
-                for bottle in bottles where bottle.isSteamInstalled {
+                for bottle in bottles where only.map({ $0 == bottle.name }) ?? bottle.isSteamInstalled {
                     let ok = await quitSteam(in: bottle)
                     var line = "  \(bottle.name.prefix(40)): \(ok ? "stopped" : "STILL RUNNING")"
                     if !ok, let detail = lastQuitSteamFailure { line += " — \(detail)" }
@@ -2857,22 +2860,47 @@ final class AppModel: ObservableObject {
     /// Launch silently do nothing (GAMING-STACK.md §10). But any argument match still counted a
     /// Wine launch of Steam that hung before it ever became Steam (`…/bin/wine …/Steam/steam.exe`)
     /// — found live 2026-10-21 (GAMING-STACK.md §7e).
+    /// The environment of every running Steam client, whatever prefix it runs in (one per Steam).
+    private func runningSteamEnvironments() async -> [[String: String]] {
+        guard let result = try? await Shell.run(URL(fileURLWithPath: "/bin/ps"),
+                                                 arguments: ["-Ao", "pid=,comm="]) else { return [] }
+        return result.stdout.split(separator: "\n").compactMap { line in
+            let fields = line.trimmingCharacters(in: .whitespaces)
+            guard let space = fields.firstIndex(of: " "), let pid = pid_t(fields[..<space]),
+                  Steam.isClient(comm: fields[space...].trimmingCharacters(in: .whitespaces))
+            else { return nil }
+            return ProcessEnvironment.of(pid: pid)
+        }
+    }
+
     /// The environment of the Steam client running in `bottle`'s prefix, or nil when none runs there
     /// or it can't be read. A Steam-started game inherits exactly this (`SteamInheritedSettings`).
     private func runningSteamEnvironment(for bottle: Bottle) async -> [String: String]? {
-        guard let result = try? await Shell.run(URL(fileURLWithPath: "/bin/ps"),
-                                                 arguments: ["-Ao", "pid=,comm="]) else { return nil }
         let prefix = bottle.url.standardizedFileURL.path
-        for line in result.stdout.split(separator: "\n") {
-            let fields = line.trimmingCharacters(in: .whitespaces)
-            guard let space = fields.firstIndex(of: " "), let pid = pid_t(fields[..<space]),
-                  Steam.isClient(comm: fields[space...].trimmingCharacters(in: .whitespaces)),
-                  let env = ProcessEnvironment.of(pid: pid), let steamPrefix = env["WINEPREFIX"],
-                  URL(fileURLWithPath: steamPrefix).standardizedFileURL.path == prefix
-            else { continue }
-            return env
+        return await runningSteamEnvironments().first { env in
+            guard let steamPrefix = env["WINEPREFIX"] else { return false }
+            return URL(fileURLWithPath: steamPrefix).standardizedFileURL.path == prefix
         }
-        return nil
+    }
+
+    /// The prefixes Steam clients are running in right now.
+    private func runningSteamPrefixes() async -> [String] {
+        await runningSteamEnvironments().compactMap { $0["WINEPREFIX"] }
+    }
+
+    /// Where Steam already lives, for a bottle that has none: a bottle in ANOTHER prefix with Steam
+    /// installed, preferring the plain Steam bottle over a game's. A friend made a new bottle for a
+    /// new game (2026-12-17) and got a separate, empty Windows setup; this lets the bottle point
+    /// back at the Steam the game should be installed from.
+    nonisolated static func steamHome(otherThan bottle: Bottle, in bottles: [Bottle],
+                                      isSteamInstalled: (Bottle) -> Bool) -> Bottle? {
+        let own = PrefixSharing.key(for: bottle.url)
+        let candidates = bottles.filter { PrefixSharing.key(for: $0.url) != own && isSteamInstalled($0) }
+        return candidates.first { !$0.settings.steamArguments.contains("-applaunch") } ?? candidates.first
+    }
+
+    func steamHome(otherThan bottle: Bottle) -> Bottle? {
+        Self.steamHome(otherThan: bottle, in: bottles, isSteamInstalled: { $0.isSteamInstalled })
     }
 
     /// Shuts Steam down when the one running in this bottle's prefix would hand the game settings
@@ -3223,6 +3251,20 @@ final class AppModel: ObservableObject {
         await disableSteamAutoStart(in: bottle)
         await shutdownPrefix(for: bottle)
         if await isSteamRunning() { await shutdownPrefix(for: bottle) }
+        // Still running: then it's in ANOTHER bottle's prefix (a bottle made for a new game has its
+        // own). Quit it there too, unless a game is open — that would close the game. Before
+        // Decanter could read which prefix a process runs in, this stopped at DEC-E09 and a
+        // friend's stuck "launching Steam…" window could not be closed at all (2026-12-17).
+        var leftForAGame: [Bottle] = []
+        if await isSteamRunning() {
+            let others = Self.bottlesToQuit(steamPrefixes: await runningSteamPrefixes(),
+                                            in: bottles, excluding: bottle)
+            for other in others {
+                if await isAnyGameRunning() { leftForAGame.append(other); continue }
+                await disableSteamAutoStart(in: other)
+                await shutdownPrefix(for: other)
+            }
+        }
         let stopped = await !isSteamRunning()
         if stopped {
             // The menu-bar icon outlives Steam; clear it now that nothing is running.
@@ -3231,14 +3273,17 @@ final class AppModel: ObservableObject {
         } else {
             let prefixPath = bottle.url.standardizedFileURL.path
             let survivors = await processesBelongingToPrefix(prefixPath)
-            if survivors.isEmpty {
-                // Nothing left in THIS bottle's own prefix, yet `isSteamRunning()` — which is
-                // global, not per-prefix (see `quitSteamBlockReason`'s doc comment above) —
-                // still says yes. The only honest explanation is Steam running in a DIFFERENT
-                // bottle's prefix, not this one.
+            if let other = leftForAGame.first {
                 lastQuitSteamFailure = FailureCode.quit.tag(
-                    "Steam is still running, but not in \(bottle.name)'s prefix — check other "
-                    + "bottles that share a prefix with it.")
+                    "Steam is running in \(other.name), and a game is open, so it was left running. "
+                    + "Quit the game first, then press Quit Steam again.")
+            } else if survivors.isEmpty {
+                // Nothing left in this bottle's prefix, and no other bottle's prefix runs Steam:
+                // it was started outside Decanter's bottles (a hand-made launcher such as
+                // Sekiro.app runs its own Wine).
+                lastQuitSteamFailure = FailureCode.quit.tag(
+                    "Steam is still running, but not from any of Decanter's bottles. Quit it from the "
+                    + "app that started it, or restart your Mac.")
             } else {
                 var names: [String] = []
                 for survivor in survivors {
@@ -3664,17 +3709,7 @@ final class AppModel: ObservableObject {
     private func isAnyGameRunning() async -> Bool {
         guard let result = try? await Shell.run(URL(fileURLWithPath: "/bin/ps"),
                                                 arguments: ["-Ao", "comm="]) else { return false }
-        let helpers: Set<String> = ["steam.exe", "explorer.exe", "services.exe", "winedevice.exe",
-                                    "svchost.exe", "rpcss.exe", "plugplay.exe", "steamwebhelper.exe",
-                                    "conhost.exe", "wineboot.exe", "start.exe", "tabtip.exe",
-                                    "steamsysinfo.exe", "steamerrorreporter64.exe",
-                                    // Observed running with Steam alone and NOT previously listed,
-                                    // so a Steam with no game counted as "a game is running" —
-                                    // which gates the post-game reaper, the engine switch and the
-                                    // systray sweep. Same allowlist bug as the Windows-path split.
-                                    "steamservice.exe", "steamerrorreporter.exe",
-                                    "gameoverlayui.exe", "gameoverlayui64.exe",
-                                    "winemenubuilder.exe", "wineconsole.exe", "rundll32.exe"]
+        // The helper list is `wineHelperNames` (below), shared with Quit Steam's game guard.
         // SPLIT ON BOTH SEPARATORS. Wine reports `comm` as a WINDOWS path —
         // `C:\windows\system32\services.exe` — so splitting on "/" alone leaves the whole string,
         // the allowlist above never matches, and every Wine helper counts as a running game.
@@ -3685,8 +3720,40 @@ final class AppModel: ObservableObject {
         // menu-bar sweep never ran, and the engine switch always refused with "Quit Steam and any
         // running game first".
         return result.stdout.split(separator: "\n").contains { line in
-            let name = windowsPathLastComponent(String(line)).lowercased()
-            return name.hasSuffix(".exe") && !helpers.contains(name)
+            let name = String(line).split(whereSeparator: { $0 == "/" || $0 == "\\" }).last
+                .map { String($0).lowercased() } ?? ""
+            return name.hasSuffix(".exe") && !Self.isWineHelper(name)
+        }
+    }
+
+    /// Wine's own background programs and Steam's: never "a game". Steam's are added from
+    /// `GameScanner.steamOwnExecutables` so its installer counts as Steam too — while SteamSetup.exe
+    /// ran, a game seemed to be open and Quit Steam refused to close anything.
+    nonisolated static let wineHelperNames: Set<String> = Set([
+        "steam.exe", "explorer.exe", "services.exe", "winedevice.exe", "svchost.exe", "rpcss.exe",
+        "plugplay.exe", "steamwebhelper.exe", "conhost.exe", "wineboot.exe", "start.exe", "tabtip.exe",
+        "steamsysinfo.exe", "steamerrorreporter64.exe", "steamservice.exe", "steamerrorreporter.exe",
+        "gameoverlayui.exe", "gameoverlayui64.exe", "winemenubuilder.exe", "wineconsole.exe",
+        "rundll32.exe",
+    ]).union(GameScanner.steamOwnExecutables)
+
+    /// True for a Wine or Steam helper, given a process name or a Windows/macOS path.
+    nonisolated static func isWineHelper(_ comm: String) -> Bool {
+        let name = comm.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? comm
+        return wineHelperNames.contains(name.lowercased())
+    }
+
+    /// The bottles to quit Steam in besides `excluding`: one per prefix in `steamPrefixes` that a
+    /// bottle owns. Prefixes compare case-insensitively (`PrefixSharing.key`), as APFS does; a
+    /// prefix no bottle owns is someone else's Wine and is left alone.
+    nonisolated static func bottlesToQuit(steamPrefixes: [String], in bottles: [Bottle],
+                                          excluding: Bottle) -> [Bottle] {
+        let skip = PrefixSharing.key(for: excluding.url)
+        var seen = Set<String>()
+        return steamPrefixes.compactMap { path in
+            let key = PrefixSharing.key(for: URL(fileURLWithPath: path, isDirectory: true))
+            guard key != skip, seen.insert(key).inserted else { return nil }
+            return bottles.first { PrefixSharing.key(for: $0.url) == key }
         }
     }
 

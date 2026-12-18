@@ -319,6 +319,24 @@ struct BottleDetailView: View {
                             Text(LaunchWait.openingCaption)
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                    } else if let home = model.steamHome(otherThan: bottle) {
+                        // A bottle made for a new game is a separate, empty Windows setup. A friend
+                        // did exactly that (2026-12-17); the game belongs in the Steam that exists.
+                        Text("Steam is already set up in “\(home.name)”. To play a new game, open "
+                             + "Steam there and install it: the game appears in the sidebar by "
+                             + "itself. This bottle is a separate Windows setup, so installing Steam "
+                             + "here means a second copy and a second sign-in.")
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Button {
+                                model.userSelectedBottle(home.id)
+                            } label: {
+                                Label("Go to \(home.name)", systemImage: "arrow.right.circle.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button("Install Steam Here Anyway") { model.installSteam(in: bottle) }
+                                .disabled(!bottle.isInitialized)
+                        }
                     } else {
                         Text("Install the Steam client to start downloading and playing games.")
                             .foregroundStyle(.secondary)
