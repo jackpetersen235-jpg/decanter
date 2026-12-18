@@ -2979,10 +2979,8 @@ final class AppModel: ObservableObject {
                 guard let spaceIdx = line.firstIndex(of: " ") else { return nil }
                 let pidPart = line[line.startIndex..<spaceIdx]
                 let command = String(line[line.index(after: spaceIdx)...])
-                let looksWineRelated = command.hasPrefix("C:") || command.hasPrefix("c:")
-                    || command.contains("wineserver") || command.hasSuffix("/wine")
-                    || command.contains("/wine ")
-                guard looksWineRelated, let pid = Int32(pidPart) else { return nil }
+                guard Self.mightBeWineProcess(command: command, prefixPath: prefixPath),
+                      let pid = Int32(pidPart) else { return nil }
                 return (pid, command)
             }
 
@@ -3736,6 +3734,18 @@ final class AppModel: ObservableObject {
         "gameoverlayui.exe", "gameoverlayui64.exe", "winemenubuilder.exe", "wineconsole.exe",
         "rundll32.exe",
     ]).union(GameScanner.steamOwnExecutables)
+
+    /// Whether a process might be Wine's, before `lsof` confirms it has the prefix open. Windows
+    /// paths and Wine's own binaries, and also any command that points INTO the prefix or runs a
+    /// Windows `.exe`: a Steam whose wineserver died shows the macOS path to steam.exe, and the old
+    /// "C:… or wine" test skipped it, so Quit Steam left a friend's frozen updater window for good
+    /// (reproduced 2026-12-17 by killing a scratch Steam's wineserver).
+    nonisolated static func mightBeWineProcess(command: String, prefixPath: String) -> Bool {
+        let lower = command.lowercased()
+        return lower.hasPrefix("c:") || command.contains("wineserver") || command.hasSuffix("/wine")
+            || command.contains("/wine ") || command.contains(prefixPath)
+            || lower.hasSuffix(".exe") || lower.contains(".exe ")
+    }
 
     /// True for a Wine or Steam helper, given a process name or a Windows/macOS path.
     nonisolated static func isWineHelper(_ comm: String) -> Bool {

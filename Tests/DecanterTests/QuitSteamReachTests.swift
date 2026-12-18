@@ -54,6 +54,22 @@ final class QuitSteamReachTests: XCTestCase {
         XCTAssertNil(none)
     }
 
+    /// A friend's Steam froze at "launching Steam…" and 1.2.4's Quit could not close it. Reproduced
+    /// 2026-12-17 by killing a Steam's wineserver: the orphan's command line is the MACOS path to
+    /// steam.exe inside the prefix, which the sweep's "C:… or wine" filter never looked at.
+    func testAnOrphanedSteamWithAMacPathIsConsideredForTheSweep() {
+        // Arrange
+        let prefix = "/Users/x/Library/Application Support/Decanter/Bottles/Games"
+        let orphan = prefix + "/drive_c/Program Files (x86)/Steam/steam.exe -no-cef-sandbox"
+
+        // Act / Assert
+        XCTAssertTrue(AppModel.mightBeWineProcess(command: orphan, prefixPath: prefix))
+        XCTAssertTrue(AppModel.mightBeWineProcess(command: #"C:\windows\system32\services.exe"#, prefixPath: prefix))
+        XCTAssertTrue(AppModel.mightBeWineProcess(command: "/opt/wine/bin/wineserver -p", prefixPath: prefix))
+        XCTAssertFalse(AppModel.mightBeWineProcess(command: "/Applications/Safari.app/Contents/MacOS/Safari",
+                                                   prefixPath: prefix))
+    }
+
     func testSteamsInstallerIsNotCountedAsAGame() {
         XCTAssertTrue(AppModel.isWineHelper(#"C:\users\x\Downloads\SteamSetup.exe"#))
         XCTAssertTrue(AppModel.isWineHelper(#"C:\windows\system32\services.exe"#))

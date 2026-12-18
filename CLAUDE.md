@@ -356,6 +356,12 @@ opens by itself (nothing launches it after setup); the helper note says `wine-10
   its window (45 s / 90 s), so the hang was the friend's machine (a leftover Steam process is the
   usual cause), not a Steam update that breaks the engine. And Launch Steam with Steam already
   running in another prefix brings that Steam forward instead of starting a second one.
+  ⚠️ 1.2.4 still could not close the friend's window: it was an ORPHAN (its wineserver had died), so
+  `wineserver -k` reached nothing, and its command line is the macOS path to steam.exe, which the
+  sweep's "C:… or wine" pre-filter skipped. `mightBeWineProcess` now also takes commands pointing
+  into the prefix or running a .exe (lsof still confirms). Reproduced by `kill -9` on a scratch
+  Steam's wineserver: 1.2.4 left it ("not from any of Decanter's bottles"); now it is stopped,
+  also when Quit is pressed on a different bottle.
 - **A bottle with no Steam points at the one that has it** (`steamHome(otherThan:)`): "Steam is
   already set up in X — install the game there", a Go to X button, and "Install Steam Here Anyway"
   demoted. A per-game bottle is a second Windows setup with a second Steam and sign-in.
