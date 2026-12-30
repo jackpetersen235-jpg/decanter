@@ -137,8 +137,8 @@ enum GameScanner {
         var seenFolders = Set<String>()
 
         // 1. Steam libraries — these carry real titles and app ids in their manifests.
-        let steamApps = driveC
-            .appendingPathComponent("Program Files (x86)/Steam/steamapps", isDirectory: true)
+        // Every library Steam knows, the prefix's own and any added on another drive.
+        for steamApps in SteamLibraries.steamappsFolders(prefix: prefix) {
         let manifestNames = manifestIndex(at: steamApps)
         let common = steamApps.appendingPathComponent("common", isDirectory: true)
         for folder in subdirectories(of: common) {
@@ -152,6 +152,7 @@ enum GameScanner {
                                      sizeBytes: folderSize(folder),
                                      appID: match?.key, prefix: prefix,
                                      isFullyInstalled: match?.value.isFullyInstalled ?? true))
+        }
         }
 
         // 2. Everything else a Windows installer might have used.

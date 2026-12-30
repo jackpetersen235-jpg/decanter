@@ -1208,11 +1208,12 @@ final class AppModel: ObservableObject {
     /// the largest top-level `.exe`, which beats guessing from the folder name: launchers and
     /// crash handlers ship alongside the game and are invariably much smaller.
     func detectedSteamGames(in bottle: Bottle) -> [(folder: URL, exe: String)] {
-        let common = bottle.driveC
-            .appendingPathComponent("Program Files (x86)/Steam/steamapps/common", isDirectory: true)
         let fm = FileManager.default
-        guard let dirs = try? fm.contentsOfDirectory(at: common, includingPropertiesForKeys: nil) else { return [] }
         var found: [(folder: URL, exe: String)] = []
+        // Every library Steam knows (SteamLibraries), so a game moved to an SSD keeps its DLLs.
+        for steamapps in SteamLibraries.steamappsFolders(prefix: bottle.url) {
+        let common = steamapps.appendingPathComponent("common", isDirectory: true)
+        guard let dirs = try? fm.contentsOfDirectory(at: common, includingPropertiesForKeys: nil) else { continue }
         let dirKey: Set<URLResourceKey> = [.isDirectoryKey]
         for dir in dirs where (try? dir.resourceValues(forKeys: dirKey))?.isDirectory == true {
             let sizeKeys: Set<URLResourceKey> = [.fileSizeKey]
@@ -1222,6 +1223,7 @@ final class AppModel: ObservableObject {
             let exes = files.filter { $0.pathExtension.lowercased() == "exe" }
             guard let biggest = exes.max(by: { bytes($0) < bytes($1) }) else { continue }
             found.append((dir, biggest.lastPathComponent))
+        }
         }
         return found
     }
@@ -1273,11 +1275,11 @@ final class AppModel: ObservableObject {
         // Steam-Wine11 holds three) is a launcher bottle, and guessing which of them it "means"
         // would produce a launcher for the wrong title.
         let resolvedID: String
+        let libraries = SteamLibraries.steamappsFolders(prefix: bottle.url)
         if let appID, !appID.isEmpty {
             resolvedID = appID
         } else {
-            let steamapps = steamRoot.appendingPathComponent("steamapps", isDirectory: true)
-            let ids = ((try? fm.contentsOfDirectory(atPath: steamapps.path)) ?? [])
+            let ids = libraries.flatMap { (try? fm.contentsOfDirectory(atPath: $0.path)) ?? [] }
                 .filter { $0.hasPrefix("appmanifest_") && $0.hasSuffix(".acf") }
                 .map { $0.replacingOccurrences(of: "appmanifest_", with: "")
                          .replacingOccurrences(of: ".acf", with: "") }
@@ -1286,12 +1288,16 @@ final class AppModel: ObservableObject {
             resolvedID = only
         }
 
-        let manifest = steamRoot.appendingPathComponent("steamapps/appmanifest_\(resolvedID).acf")
+        // Whichever library holds the game: the bottle's own, or one on another drive.
+        guard let library = libraries.first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("appmanifest_\(resolvedID).acf").path)
+        }) else { return nil }
+        let manifest = library.appendingPathComponent("appmanifest_\(resolvedID).acf")
         guard let text = try? String(contentsOf: manifest, encoding: .utf8),
               let installDir = acfValue("installdir", in: text)
         else { return nil }
 
-        let folder = steamRoot.appendingPathComponent("steamapps/common/\(installDir)", isDirectory: true)
+        let folder = library.appendingPathComponent("common/\(installDir)", isDirectory: true)
         guard let exe = GameScanner.largestExecutable(in: folder) else { return nil }
         return GameAppBuilder.Game(name: acfValue("name", in: text) ?? bottle.name,
                                    folder: folder, executable: exe, appID: appID)
@@ -2226,10 +2232,9 @@ final class AppModel: ObservableObject {
 
     /// Parse `steamapps/appmanifest_*.acf` to list installed games (skips redistributables).
     private func installedSteamGames(in prefix: URL) -> [DetectedSteamGame] {
-        let steamapps = prefix
-            .appendingPathComponent("drive_c/Program Files (x86)/Steam/steamapps", isDirectory: true)
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: steamapps, includingPropertiesForKeys: nil) else { return [] }
+        let files = SteamLibraries.steamappsFolders(prefix: prefix).flatMap {
+            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
+        }
 
         var games: [DetectedSteamGame] = []
         for file in files where file.lastPathComponent.hasPrefix("appmanifest_") && file.pathExtension == "acf" {
