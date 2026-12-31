@@ -114,6 +114,15 @@ enum Paths {
         return dir
     }
 
+    /// The part of GStreamer Wine needs to play the movies in games (Resources/VideoSupport, built by
+    /// Scripts/build-video-support.sh). See `VideoSupport`. Nil in a `swift run` dev build.
+    static var bundledVideoSupport: URL? {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("VideoSupport", isDirectory: true),
+              FileManager.default.fileExists(atPath: dir.appendingPathComponent(VideoSupport.archiveName).path)
+        else { return nil }
+        return dir
+    }
+
     /// The frame-generation build of DXMT (Inbetween, ~/coding/dxmt branch inbetween-framegen):
     /// the same three DLLs plus `DXMT_FRAMEGEN` support, used for a bottle with
     /// `BottleSettings.frameGeneration` on. Measured to run on the engine's existing winemetal, so

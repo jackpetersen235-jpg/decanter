@@ -13,11 +13,20 @@ rather than linked into Decanter's own binary. Both weigh in Decanter's favor, b
 the attribution obligation for software actually distributed to the user via the app's own
 first-run flow.
 
-**One thing IS bundled:** the patched DXMT DLLs in `Assets/DXMT/` (see its `VERSION.txt`) ship
+**Two things ARE bundled.** First, the patched DXMT DLLs in `Assets/DXMT/` (see its `VERSION.txt`) ship
 inside Decanter.app at `Contents/Resources/DXMT/`. DXMT's MIT license requires its notice to go
 with every copy, so `Assets/DXMT/LICENSE` (copied from the DXMT source checkout the DLLs were
 built from) ships beside them — `make_app.sh` copies the whole folder. It never reaches a game
 folder: the installer copies only the three DLLs, by name (`Paths.dxmtDLLs`).
+
+Second, the part of GStreamer that Wine needs to play the movies in games: `Assets/VideoSupport/`,
+shipped at `Contents/Resources/VideoSupport/` and unpacked into the Wine engine by `VideoSupport.swift`.
+It is LGPL 2.1 or later (GStreamer, FFmpeg in an LGPL build, GLib, libintl) plus BSD, MIT, zlib and
+bzip2 licensed libraries. `Assets/VideoSupport/licenses/README.txt` lists each one with its license and
+where its source is, and ships in the app beside the license texts. The build script refuses an FFmpeg
+that isn't an LGPL build. These are dynamic libraries a user can replace, loaded by Wine, not by
+Decanter. Some of the formats they decode (H.264, AAC, WMV) are covered by patents in some countries;
+that is separate from the copyright licenses above, and a question for the legal advice mentioned here.
 
 ## What's installed
 

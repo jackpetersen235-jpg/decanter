@@ -1119,6 +1119,19 @@ final class AppModel: ObservableObject {
             + "Rescan can't create \(missing.count == 1 ? "it" : "them")."
     }
 
+    /// Gives every engine Decanter installed the movie decoders its games need (`VideoSupport`). Runs
+    /// when the app opens and before each launch, which is how an engine set up by an older Decanter
+    /// gets them. Other people's Wine builds (Whisky, CrossOver) are left alone.
+    func ensureVideoSupport() async {
+        guard let bundle = Paths.bundledVideoSupport else { return }
+        let engines = EngineProfile.allCases.filter(isEngineInstalled)
+            .map { Self.engineRoot(for: $0).appendingPathComponent("Libraries", isDirectory: true) }
+        for (_, problem) in await VideoSupport.ensureInstalled(from: bundle, inEngines: engines) {
+            TaskConsole(title: "Movies").append(
+                "Movies in games may not play, and a game that opens with one may stay black. \(problem)")
+        }
+    }
+
     /// Is this profile's engine present?
     func isEngineInstalled(_ profile: EngineProfile) -> Bool {
         FileManager.default.fileExists(
@@ -1502,6 +1515,13 @@ final class AppModel: ObservableObject {
         }
         line(Paths.bundledDXMT != nil, "DXMT graphics payload bundled",
              Paths.bundledDXMT == nil ? "games will fall back to the slow renderer" : "")
+        if let bundle = Paths.bundledVideoSupport, isEngineInstalled(.offline) {
+            let installed = VideoSupport.isInstalled(from: bundle, inEngine: Paths.wineEngineLibraries)
+            let works = installed ? await VideoSupport.check(engine: Paths.wineEngineLibraries) : false
+            line(works, "Movies in games can play",
+                 works ? "" : installed ? "the decoders are installed but won't load"
+                                        : "decoders not installed — open Decanter once to add them")
+        }
 
         out += "\nBOTTLES (\(bottles.count))\n"
         if bottles.isEmpty { line(false, "At least one bottle", "none yet — press the setup button") }
@@ -2630,6 +2650,7 @@ final class AppModel: ObservableObject {
             // Safe here: the launch is claimed, so a second click short-circuits above.
             // Nothing may touch the prefix while a Quit Steam is still tearing it down.
             await waitForSteamQuit(in: bottle)
+            await ensureVideoSupport()
             await ensureSoftware2D(for: bottle)
             await ensureBorderlessFullscreen(for: bottle)
             await ensureNativeWindow(for: bottle)

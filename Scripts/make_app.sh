@@ -91,6 +91,10 @@ if [ -d "$ROOT/Assets/DXMT" ]; then
   mkdir -p "$APP/Contents/Resources/DXMT"
   cp "$ROOT/Assets/DXMT/"* "$APP/Contents/Resources/DXMT/"
 fi
+# What Wine needs to play the movies in games (Scripts/build-video-support.sh, VideoSupport.swift).
+# Required: without it a game that opens with a movie sits on a black window.
+[ -f "$ROOT/Assets/VideoSupport/gstreamer.tar.xz" ] || { echo "✗ Assets/VideoSupport is missing — run Scripts/build-video-support.sh" >&2; exit 1; }
+cp -R "$ROOT/Assets/VideoSupport" "$APP/Contents/Resources/VideoSupport"
 # The frame-generation build of DXMT (Paths.bundledDXMTInbetween), when present: per-bottle opt-in.
 if [ -d "$ROOT/Assets/DXMT-Inbetween" ]; then
   mkdir -p "$APP/Contents/Resources/DXMT-Inbetween"

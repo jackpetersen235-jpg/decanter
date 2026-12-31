@@ -272,9 +272,32 @@ The engine is untouched: the new DLLs run on its existing winemetal, DXMT 0.80's
 - Tests: `FrameGenerationSettingsTests` — needs `swift test` (uses `AppModel`), so the XCTest-free
   `Scripts/test-shim` does not run it.
 
+## Movies in games — GStreamer is built in (2026-12-31)
+
+Resident Evil HD Remaster sat on a black window: Wine hands every movie to GStreamer, and the engine
+has the bridge (`winegstreamer.so`) but no GStreamer. Decanter now ships the 44 MB of it Wine uses
+(`Assets/VideoSupport`, 13 MB packed) and `VideoSupport.swift` unpacks it into every Decanter engine:
+at the end of an engine install, when the app opens, and before each launch.
+
+- **In the engine, not in the environment**, for the reason in the Gotchas: a game Steam starts gets
+  the running Steam's environment. The bridge looks in its own folder first, so links there win over a
+  GStreamer.framework installed on the Mac. Real files live in `Wine/lib/gstreamer`, apart, because
+  libz/libbz2/libffi/libintl share names with the engine's or macOS's.
+- **Rebuild** with `Scripts/build-video-support.sh` (plugin list at the top; bump `REVISION` or
+  installed copies aren't replaced). `gst-inspect-1.0` is in there on purpose: running it once makes
+  Rosetta translate the libraries (18 s on the M5) before a game needs them.
+- **Test it without the framework** or you test the framework: clone the engine,
+  `install_name_tool -delete_rpath /Library/Frameworks/GStreamer.framework/Libraries winegstreamer.so`,
+  re-sign. Measured that way, 32- and 64-bit: the game's own .wmv through Media Foundation and wmvcore,
+  H.264, MPEG-1, MPEG-4 .avi, VP8; 4K H.264 as fast as with the full package. Not covered: H.264 in
+  4:4:4 colour (Wine can't take what the software decoder produces; the full package gets round it with
+  Apple's hardware decoder, and games don't ship 4:4:4), and MPEG-4 .avi through DirectShow (fails with
+  the full package too, so that one is Wine).
+- `Decanter --verify` loads a decoder for real ("Movies in games can play").
+
 ## Sharing with someone else
 
-`Scripts/package-for-friend.sh` → `~/coding/Releases/Decanter/Decanter-<version>.zip` (~7 MB; engine
+`Scripts/package-for-friend.sh` → `~/coding/Releases/Decanter/Decanter-<version>.zip` (~20 MB; engine
 self-downloads; `DECANTER_RELEASES_DIR` overrides). It refuses to overwrite an existing zip there —
 that folder keeps each published release, so bump the version for a new one.
 It is also the GitHub release asset. Strips this Mac's attributes + AppleDouble clutter, re-signs

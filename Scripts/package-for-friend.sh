@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build a clean, shareable Decanter.app + plain-language READ ME, zipped into ~/coding/Releases.
-# The zip is tiny (~2 MB) because the Wine engine self-downloads on first run (~500 MB in two
-# parts: the base bundle, then the upstream-wine-10-with-msync overlay that avoids frame spikes).
+# The zip is small (~20 MB, most of it the movie decoders in Assets/VideoSupport) because the Wine
+# engine self-downloads on first run (~500 MB in two parts: the base bundle, then the
+# upstream-wine-10-with-msync overlay that avoids frame spikes).
 # This is also the GitHub release asset: written to ../Releases/Decanter/Decanter-<version>.zip
 # beside this repo (i.e. ~/coding/Releases/Decanter), or $DECANTER_RELEASES_DIR if set.
 set -euo pipefail

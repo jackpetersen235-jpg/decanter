@@ -143,6 +143,9 @@ final class WineInstaller: ObservableObject {
             }
             phase = .verifying
             let version = try await verify()
+            if let problem = await installVideoSupport() {
+                warning = [warning, problem].compactMap { $0 }.joined(separator: " ")
+            }
             phase = .done(version: version)
         } catch {
             // Remove a half-extracted engine so a retry re-downloads cleanly instead of finding a
@@ -316,6 +319,20 @@ final class WineInstaller: ObservableObject {
                                       ofItemAtPath: Self.binDirectory.appendingPathComponent(b).path)
             }
         }
+    }
+
+    /// Adds the movie decoders (`VideoSupport`) and loads them once, so the first game doesn't have to
+    /// wait for that. Returns what to tell the user if it failed; the engine works without them.
+    private func installVideoSupport() async -> String? {
+        guard let bundle = Paths.bundledVideoSupport,
+              VideoSupport.isSupported(engine: Self.librariesRoot) else { return nil }
+        let consequence = " Games will run, but their movies may not play."
+        do { try await VideoSupport.install(from: bundle, intoEngine: Self.librariesRoot) }
+        catch { return error.localizedDescription + consequence }
+        guard await VideoSupport.check(engine: Self.librariesRoot) else {
+            return "The movie decoders were installed but wouldn't load." + consequence
+        }
+        return nil
     }
 
     private func verify() async throws -> String {

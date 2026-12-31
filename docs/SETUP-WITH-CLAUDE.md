@@ -81,6 +81,11 @@ Verify connectivity to `github.com`. The file comes from
 Rosetta isn't installed (the engine is x86-64). Run
 `softwareupdate --install-rosetta --agree-to-license`, then retry setup.
 
+**A game opens to a black window and stays there.**
+It may be waiting for an opening movie it can't decode. Decanter 1.2.8 and later carry the decoders
+(GStreamer) and add them to the engine when the app opens: update Decanter, open it once, try again.
+`Decanter --verify` should say "Movies in games can play". Nobody needs to install GStreamer.
+
 **Steam window is black.**
 Almost always the *wrong Wine build*, not a flag. Confirm the bottle uses the Decanter/WhiskyWine 11
 engine (`bottles.json` → `wineBinDirectory` under `.../Decanter/Wine/...`). Quitting and reopening Steam

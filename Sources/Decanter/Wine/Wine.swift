@@ -104,6 +104,14 @@ enum Wine {
             env["DYLD_FALLBACK_LIBRARY_PATH"] = "\(installation.libDirectory.path):\(existing)"
         }
 
+        // GStreamer's list of its plugins, kept beside them so it goes when the engine does. Without
+        // this it is ~/.cache/gstreamer-1.0, shared with any other GStreamer on the Mac, and the two
+        // would keep rewriting each other's.
+        let gstreamer = VideoSupport.folder(inWineLib: installation.libDirectory)
+        if FileManager.default.fileExists(atPath: gstreamer.path) {
+            env["GST_REGISTRY_1_0"] = gstreamer.appendingPathComponent(VideoSupport.registryName).path
+        }
+
         // Persistent DXMT shader cache, per bottle — reduces repeat stutter across launches.
         let cache = Paths.shaderCache(for: bottle)
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)

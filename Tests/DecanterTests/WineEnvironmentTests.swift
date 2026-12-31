@@ -222,4 +222,22 @@ final class WineEnvironmentTests: XCTestCase {
 
         XCTAssertEqual(env["WINEPREFIX"], "/not/the/real/prefix")
     }
+
+    // MARK: - Movie decoders
+
+    func testPointsGStreamersPluginListIntoAnEngineThatHasTheDecoders() throws {
+        let install = makeInstallation(bin: scratchHome.appendingPathComponent("Wine/bin", isDirectory: true))
+        let folder = VideoSupport.folder(inWineLib: install.libDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let env = Wine.environment(for: makeBottle(), using: install)
+
+        XCTAssertEqual(env["GST_REGISTRY_1_0"], folder.appendingPathComponent("registry.bin").path)
+    }
+
+    func testLeavesGStreamerAloneInAnEngineWithoutTheDecoders() {
+        let install = makeInstallation(bin: scratchHome.appendingPathComponent("Wine/bin", isDirectory: true))
+
+        XCTAssertNil(Wine.environment(for: makeBottle(), using: install)["GST_REGISTRY_1_0"])
+    }
 }

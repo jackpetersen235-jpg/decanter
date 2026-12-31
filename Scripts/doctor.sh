@@ -73,6 +73,12 @@ if [ -x "$ENGINE_BIN" ]; then
   if [ -n "$V" ]; then ok "Decanter engine works: $V"
   else bad "Engine present but won't run — Rosetta likely missing (see System above)"; fi
   [ -f "$APPSUP/Wine/Libraries/DXMT/x64/d3d11.dll" ] && ok "DXMT (fast DirectX→Metal) available" || warn "DXMT DLLs missing from the engine"
+  if [ -e "$APPSUP/Wine/Libraries/Wine/lib/wine/x86_64-unix/libgstreamer-1.0.0.dylib" ]; then
+    ok "Movies in games can play (GStreamer present)"
+  else
+    warn "Movie decoders missing: a game that opens with a movie may stay black"
+    NEXT+=("Open Decanter 1.2.8 or later once - it adds the movie decoders by itself")
+  fi
   # wine.inf decides whether a NEW bottle can be created at all. Its absence is invisible until
   # someone tries: existing prefixes keep working, and wineboot fails with an unhelpful
   # "could not load kernel32.dll". Builds between 2026-07-18 and 2026-07-30 shipped without it,

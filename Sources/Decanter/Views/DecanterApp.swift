@@ -30,6 +30,7 @@ struct DecanterApp: App {
                 // running in any bottle, so a live game's virtual desktop is never touched.
                 .task { model.reapOrphanedSystray() }
                 .task { quitGuard.model = model }
+                .task { await model.ensureVideoSupport() }
         }
         // Removes the title-bar STRIP while keeping the window controls.
         //

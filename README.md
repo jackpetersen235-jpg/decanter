@@ -101,6 +101,9 @@ Windows game (x86-64, DirectX 10/11)
 - **A patched DXMT ships inside the app.** Stock DXMT 0.80 freezes for about 26 seconds at a
   time in games that use geometry shaders; Decanter's build fixes that
   (see [`Assets/DXMT/VERSION.txt`](Assets/DXMT/VERSION.txt)).
+- **Movies in games play.** Decanter carries the part of [GStreamer](https://gstreamer.freedesktop.org)
+  that Wine uses to decode them, so there's nothing extra to install
+  (see [its licenses](Assets/VideoSupport/licenses/README.txt)).
 - **Every game gets its own settings** — graphics, Windows version, Retina, upscaling — while
   sharing one Steam install.
 - **Real game window** (optional, per game) runs the game as a proper macOS game, so macOS
