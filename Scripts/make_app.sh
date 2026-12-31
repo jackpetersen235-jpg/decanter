@@ -139,8 +139,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key>      <string>Decanter</string>
     <key>CFBundleIconFile</key>        <string>AppIcon</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
-    <key>CFBundleShortVersionString</key> <string>1.2.7</string>
-    <key>CFBundleVersion</key>         <string>43</string>
+    <key>CFBundleShortVersionString</key> <string>1.2.8</string>
+    <key>CFBundleVersion</key>         <string>44</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
     <key>LSApplicationCategoryType</key> <string>public.app-category.games</string>
     <key>NSHighResolutionCapable</key> <true/>
