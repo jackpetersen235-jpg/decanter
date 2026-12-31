@@ -90,4 +90,33 @@ final class SteamLibrariesTests: XCTestCase {
         // Assert
         XCTAssertEqual(mac?.path, "/Volumes/Games/Lib")
     }
+
+    func testAGameMovedToAnotherLibraryIsFoundThere() throws {
+        // Arrange: JoJo's bottle stores the game's old C: location; Steam moved it to the SSD
+        let ssd = root.appendingPathComponent("Volumes/Games/Windows Games", isDirectory: true)
+        let moved = ssd.appendingPathComponent("SteamLibrary/steamapps/common/JoJo's Game/ASBR.exe")
+        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: moved.path, contents: Data())
+        let prefix = try makePrefix(vdf: vdf([#"C:\Program Files (x86)\Steam"#, #"S:\SteamLibrary"#]),
+                                    extraDrive: ("s", ssd))
+        let old = prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamapps/common/JoJo's Game/ASBR.exe")
+
+        // Act
+        let found = SteamLibraries.relocated(old, prefix: prefix)
+
+        // Assert
+        XCTAssertEqual(found?.standardizedFileURL.path, moved.standardizedFileURL.path)
+    }
+
+    func testAMissingProgramOutsideASteamLibraryIsNotRelocated() throws {
+        // Arrange: a program installed outside Steam, now missing
+        let prefix = try makePrefix(vdf: vdf([#"C:\Program Files (x86)\Steam"#]))
+        let gone = prefix.appendingPathComponent("drive_c/Games/Old/game.exe")
+
+        // Act
+        let found = SteamLibraries.relocated(gone, prefix: prefix)
+
+        // Assert
+        XCTAssertNil(found)
+    }
 }

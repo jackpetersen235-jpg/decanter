@@ -35,6 +35,22 @@ enum SteamLibraries {
         }
     }
 
+    /// Where a game that Steam's Storage manager moved now lives: a missing
+    /// `…/steamapps/common/<game>/…` path is looked up in every library that is present. A bottle
+    /// stores its game file's location (JoJo's starts ASBR.exe directly, past the anti-cheat), and
+    /// that stored C: path went stale when the game moved to the SSD (2026-12-31). Nil for a path
+    /// outside a Steam library, or when no library has the game.
+    static func relocated(_ executable: URL, prefix: URL) -> URL? {
+        let parts = executable.standardizedFileURL.pathComponents
+        let lower = parts.map { $0.lowercased() }
+        guard let i = lower.indices.dropLast().last(where: { lower[$0] == "steamapps" && lower[$0 + 1] == "common" }),
+              i + 2 < parts.count else { return nil }
+        let inLibrary = parts[(i + 2)...]
+        return steamappsFolders(prefix: prefix)
+            .map { inLibrary.reduce($0.appendingPathComponent("common", isDirectory: true)) { $0.appendingPathComponent($1) } }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     /// `S:\SteamLibrary` → the macOS folder, through `<prefix>/dosdevices/s:` (a symlink, absolute or
     /// relative to `dosdevices`). Nil when that drive letter isn't mapped.
     static func macPath(forWindowsPath path: String, prefix: URL) -> URL? {

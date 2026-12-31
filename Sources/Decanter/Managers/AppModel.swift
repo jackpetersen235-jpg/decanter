@@ -668,6 +668,9 @@ final class AppModel: ObservableObject {
                 out += "  initialized:  \(bottle.isInitialized)\n"
                 out += "  steam.exe:    \(bottle.isSteamInstalled)\n"
                 out += "  bootstrapped: \(bottle.isSteamBootstrapped)\n"
+                out += "  game:         \(resolvedGame(for: bottle)?.executable.path ?? "none")\n"
+                let direct = directLaunchTarget(for: bottle)
+                if !direct.isEmpty { out += "  starts:       \(direct) (directly, not through Steam)\n" }
                 if bottle.isSteamInstalled && !bottle.isSteamBootstrapped {
                     out += "  >> Steam has not downloaded its client yet. Launch Steam and LEAVE IT\n"
                     out += "     RUNNING until the login window appears (several minutes).\n"
@@ -1255,7 +1258,8 @@ final class AppModel: ObservableObject {
         // Checked before the single-manifest fallback below, which would hand it someone's game.
         if GameScanner.isSteamItself(direct) { return nil }
         if !direct.isEmpty {
-            if let exe = Self.resolveStoredExecutable(direct, driveC: bottle.driveC),
+            if let exe = Self.movedExecutable(direct, prefix: bottle.url, driveC: bottle.driveC)
+                ?? Self.resolveStoredExecutable(direct, driveC: bottle.driveC),
                fm.fileExists(atPath: exe.path) {
                 return GameAppBuilder.Game(name: bottle.name,
                                            folder: exe.deletingLastPathComponent(),
@@ -1332,6 +1336,15 @@ final class AppModel: ObservableObject {
             return driveC.appendingPathComponent(rest.replacingOccurrences(of: "\\", with: "/"))
         }
         return driveC.appendingPathComponent(s.replacingOccurrences(of: "\\", with: "/"))
+    }
+
+    /// A stored game path whose file Steam has since moved to another library (Steam ▸ Settings ▸
+    /// Storage ▸ Move), resolved to where it is now. Nil when the stored file is still there, or
+    /// when it isn't in any library: callers then keep the stored path as it was.
+    static func movedExecutable(_ stored: String, prefix: URL, driveC: URL) -> URL? {
+        guard let exe = resolveStoredExecutable(stored, driveC: driveC),
+              !FileManager.default.fileExists(atPath: exe.path) else { return nil }
+        return SteamLibraries.relocated(exe, prefix: prefix)
     }
 
     /// The bottle's Steam app id, from the explicit setting or parsed out of `-applaunch <id>`.
@@ -3368,7 +3381,9 @@ final class AppModel: ObservableObject {
         // Steam's own installer or client is not a game to run directly (see resolvedGame): such a
         // bottle launches Steam the ordinary way.
         if GameScanner.isSteamItself(stored) { return "" }
-        if !stored.isEmpty { return stored }
+        if !stored.isEmpty {
+            return Self.movedExecutable(stored, prefix: bottle.url, driveC: bottle.driveC)?.path ?? stored
+        }
         guard nativeWindowApplies(to: bottle),
               let exe = resolvedGame(for: bottle)?.executable
         else { return "" }
