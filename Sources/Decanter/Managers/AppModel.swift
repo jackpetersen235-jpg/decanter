@@ -37,8 +37,8 @@ final class AppModel: ObservableObject {
     /// them back. Kept in UserDefaults, not bottles.json: it's a record of what NOT to show.
     private static let dismissedGamesKey = "dismissedAutoAddedGames"
     private var dismissedAutoGames: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: Self.dismissedGamesKey) ?? []) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: Self.dismissedGamesKey) }
+        get { Set(Paths.settings.stringArray(forKey: Self.dismissedGamesKey) ?? []) }
+        set { Paths.settings.set(newValue.sorted(), forKey: Self.dismissedGamesKey) }
     }
     private var isAutoAdding = false
 
@@ -153,7 +153,7 @@ final class AppModel: ObservableObject {
 
     /// Identifier of the preferred Wine build for new bottles.
     @Published var defaultInstallationID: String? {
-        didSet { UserDefaults.standard.set(defaultInstallationID, forKey: Keys.defaultInstallation) }
+        didSet { Paths.settings.set(defaultInstallationID, forKey: Keys.defaultInstallation) }
     }
 
     private enum Keys {
@@ -166,7 +166,7 @@ final class AppModel: ObservableObject {
     init() {
         Paths.ensureDirectories()
         loadExtraDirectories()
-        defaultInstallationID = UserDefaults.standard.string(forKey: Keys.defaultInstallation)
+        defaultInstallationID = Paths.settings.string(forKey: Keys.defaultInstallation)
         loadBottles()
         rescanInstallations()
 
@@ -3974,11 +3974,11 @@ final class AppModel: ObservableObject {
 
     private func persistExtraDirectories() {
         let paths = extraWineDirectories.map(\.path)
-        UserDefaults.standard.set(paths, forKey: Keys.extraDirectories)
+        Paths.settings.set(paths, forKey: Keys.extraDirectories)
     }
 
     private func loadExtraDirectories() {
-        let paths = UserDefaults.standard.stringArray(forKey: Keys.extraDirectories) ?? []
+        let paths = Paths.settings.stringArray(forKey: Keys.extraDirectories) ?? []
         extraWineDirectories = paths.map { URL(fileURLWithPath: $0) }
     }
 }

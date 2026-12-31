@@ -478,6 +478,19 @@ opens by itself (nothing launches it after setup); the helper note says `wine-10
 - **`pkill -f 'steam.exe'` does not kill a Wine prefix.** `explorer.exe`, `services.exe`,
   `winedevice.exe` etc. survive for hours and leave stale Dock registrations. Use
   `wineserver -k` **per prefix**, then pkill the stragglers.
+- **Settings go through `Paths.settings`, never `UserDefaults.standard`** (fixed 2026-12-31). A scratch
+  `DECANTER_HOME` used to redirect files but share the real settings: an update rehearsal in an empty
+  folder found no Decanter engine, fell back to Whisky's, and saved that as the real default, so Red
+  Dead Redemption 2 and BioShock Infinite were added on an engine without msync or movie decoders.
+  A scratch home now has its own `Settings.plist`; preset one with
+  `defaults write "$DECANTER_HOME/Settings" appTheme -string system`. ⚠️ Copies of 1.2.8 and older
+  still share the real settings, so when rehearsing an update FROM one, save
+  `defaults read com.decanter.app defaultInstallationID` first and put it back after. Window positions
+  are saved by macOS itself and still go to the bundle id's own settings.
+- **The biggest .exe can be somebody else's installer** (fixed 2026-12-31). Red Dead Redemption 2 ships
+  a 110 MB Rockstar-Games-Launcher.exe in `Redistributables/`, bigger than RDR2.exe (90 MB), so
+  Decanter took it for the game. `GameScanner` no longer looks inside folders named like *redist*,
+  *prereq* or `__Installer`.
 - **`homeDirectoryForCurrentUser` ignores `$HOME`** (reads the passwd entry), so you cannot fake a
   fresh-Mac test by overriding HOME. Use `--install-engine` / Setup Assistant instead.
 

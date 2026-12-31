@@ -20,7 +20,7 @@ SRC=(Models/Bottle Models/BottleSettings Models/BottleList Models/BottleSetupSta
      Managers/NativeWindow Managers/Uninstaller Managers/VideoSupport Support/Shell)
 DEFAULT_TESTS=(ProblemReportTests SteamBootstrapProgressTests UpdateCheckTests AutoAddGamesTests DockMenuEntriesTests EngineDownloadProgressTests BottleSetupStateTests
      BottleListTests GameScannerTests NativeWindowTests SteamLogonTests LaunchWaitTests
-     SteamProcessTests UninstallerTests QuarantineTests)
+     SteamProcessTests UninstallerTests QuarantineTests ScratchSettingsTests)
 [ $# -eq 0 ] && set -- "${DEFAULT_TESTS[@]}"
 
 FILES=("$H/Shim.swift")

@@ -55,6 +55,35 @@ final class GameScannerTests: XCTestCase {
                        "HalfSwordUE5-Win64-Shipping.exe")
     }
 
+    /// Red Dead Redemption 2 (app 1174180), real names and proportions: the installers it ships for
+    /// Rockstar's own launcher are bigger than the game, and "Rockstar-Games-Launcher.exe" matches
+    /// none of the noise names. Decanter took it for the game (2026-12-31).
+    func testInstallersInARedistributablesFolderAreNeverTheGame() throws {
+        let game = root.appendingPathComponent("Red Dead Redemption 2")
+        try file("RDR2.exe", bytes: 89_562, in: game)
+        try file("PlayRDR2.exe", bytes: 507, in: game)
+        try file("Redistributables/Rockstar-Games-Launcher.exe", bytes: 110_667, in: game)
+        try file("Redistributables/Social-Club-Setup.exe", bytes: 172_480, in: game)
+        XCTAssertEqual(GameScanner.largestExecutable(in: game)?.lastPathComponent, "RDR2.exe")
+    }
+
+    /// The other names such folders go by, each holding something bigger than the game.
+    func testOtherInstallerFolderNamesAreSkippedToo() throws {
+        for name in ["_CommonRedist", "Binaries/Prerequisites", "__Installer", "redist"] {
+            let game = root.appendingPathComponent(UUID().uuidString)
+            try file("game.exe", bytes: 1_000, in: game)
+            try file("\(name)/Bootstrap.exe", bytes: 9_000, in: game)
+            XCTAssertEqual(GameScanner.largestExecutable(in: game)?.lastPathComponent, "game.exe", name)
+        }
+    }
+
+    /// Only folders INSIDE the game count: where the library itself lives must not matter.
+    func testALibraryUnderAFolderNamedRedistStillFindsItsGames() throws {
+        let game = root.appendingPathComponent("My Redist Drive/Some Game")
+        try file("game.exe", bytes: 1_000, in: game)
+        XCTAssertEqual(GameScanner.largestExecutable(in: game)?.lastPathComponent, "game.exe")
+    }
+
     func testAnUninstallerIsNeverTheGameEvenWhenBigger() throws {
         let game = root.appendingPathComponent("Some Game")
         try file("game.exe", bytes: 1_000, in: game)

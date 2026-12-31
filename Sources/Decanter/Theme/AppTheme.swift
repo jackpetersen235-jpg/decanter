@@ -104,17 +104,17 @@ final class ThemeController: ObservableObject {
     private static let toneKey = "appTextTone"
 
     @Published var theme: AppTheme {
-        didSet { UserDefaults.standard.set(theme.rawValue, forKey: Self.key) }
+        didSet { Paths.settings.set(theme.rawValue, forKey: Self.key) }
     }
 
     @Published var textTone: TextTone {
-        didSet { UserDefaults.standard.set(textTone.rawValue, forKey: Self.toneKey) }
+        didSet { Paths.settings.set(textTone.rawValue, forKey: Self.toneKey) }
     }
 
     init() {
-        let stored = UserDefaults.standard.string(forKey: Self.key) ?? ""
+        let stored = Paths.settings.string(forKey: Self.key) ?? ""
         theme = AppTheme(rawValue: stored) ?? .liquidGlass
-        let tone = UserDefaults.standard.string(forKey: Self.toneKey) ?? ""
+        let tone = Paths.settings.string(forKey: Self.toneKey) ?? ""
         textTone = TextTone(rawValue: tone) ?? .automatic
     }
 }

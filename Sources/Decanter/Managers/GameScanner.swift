@@ -62,6 +62,16 @@ enum GameScanner {
         "reporter", "helper", "handler", "vc_redist", "ueprereqsetup", "easyanticheat",
     ]
 
+    /// Folders inside a game that hold installers for other software. Not searched at all: Red Dead
+    /// Redemption 2's `Redistributables` has a 110 MB Rockstar-Games-Launcher.exe, bigger than the
+    /// 90 MB RDR2.exe and matching none of the names above, so Decanter took it for the game.
+    private static let installerFolders: [String] = ["redist", "prereq", "__installer"]
+
+    private static func isInstallerFolder(_ url: URL) -> Bool {
+        let n = url.lastPathComponent.lowercased()
+        return installerFolders.contains { n.contains($0) }
+    }
+
     /// Steam's own programs. Never a game, not even as the fallback when a folder holds nothing
     /// else: a friend's sidebar (2026-11-16) had "steam" and "SteamSetup" bottles pointed at
     /// SteamSetup.exe, whose Play — and Launch Steam — waited minutes for a Steam sign-in and then
@@ -116,7 +126,7 @@ enum GameScanner {
                     if scanned > fileLimit { break walk }
                     let values = try? u.resourceValues(forKeys: keys)
                     if values?.isDirectory == true {
-                        if values?.isPackage != true { nextLevel.append(u) }
+                        if values?.isPackage != true, !isInstallerFolder(u) { nextLevel.append(u) }
                     } else if u.pathExtension.lowercased() == "exe", !isSteamItself(u.path) {
                         candidates.append(u)
                     }

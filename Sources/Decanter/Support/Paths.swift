@@ -5,6 +5,13 @@ enum Paths {
     static let appName = "Decanter"
     static let bundleIdentifier = "com.decanter.app"
 
+    /// The scratch folder named by `DECANTER_HOME`, or nil on a normal run. See `appSupport`.
+    private static var scratchHome: URL? {
+        guard let override = ProcessInfo.processInfo.environment["DECANTER_HOME"],
+              !override.isEmpty else { return nil }
+        return URL(fileURLWithPath: override, isDirectory: true)
+    }
+
     /// `appSupport`, but redirectable via `DECANTER_HOME` for headless testing.
     ///
     /// Every first-run and gameplay bug that has cost this project real time (see the
@@ -21,14 +28,12 @@ enum Paths {
     ///   rm -rf /tmp/decanter-scratch
     ///   DECANTER_HOME=/tmp/decanter-scratch build/Decanter.app/Contents/MacOS/Decanter --run-setup
     ///
-    /// Every other path in this file derives from `appSupport`, so this one override is
-    /// sufficient — nothing else needed its own env check. Never read outside DEBUG/testing
+    /// Every other path in this file derives from `appSupport`, and `settings` follows the same
+    /// override, so nothing else needs its own env check. Never read outside DEBUG/testing
     /// contexts by intent; there is no separate production/debug gate because an unset env var
     /// is already a no-op, and a real user's environment will never have this variable set.
     static var appSupport: URL {
-        if let override = ProcessInfo.processInfo.environment["DECANTER_HOME"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
+        if let scratchHome { return scratchHome }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent(appName, isDirectory: true)
     }
@@ -37,12 +42,28 @@ enum Paths {
     /// `DECANTER_HOME` when one is set, like everything else here: the uninstaller removes Decanter's
     /// files from it, and tests must never reach the real one.
     static var userLibrary: URL {
-        if let override = ProcessInfo.processInfo.environment["DECANTER_HOME"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-                .appendingPathComponent("Library", isDirectory: true)
-        }
+        if let scratchHome { return scratchHome.appendingPathComponent("Library", isDirectory: true) }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library", isDirectory: true)
+    }
+
+    /// Where Decanter's settings live, as `defaults` names it: the app's own domain, or a
+    /// `Settings.plist` inside a scratch `DECANTER_HOME`.
+    static var settingsDomain: String {
+        scratchHome?.appendingPathComponent("Settings").path ?? bundleIdentifier
+    }
+
+    /// Decanter's settings. Always use this, never `UserDefaults.standard`.
+    ///
+    /// A scratch `DECANTER_HOME` used to share the real ones. A test copy found no Decanter engine in
+    /// its empty folder, fell back to Whisky's, and saved THAT as the user's default engine; new games
+    /// were then added on it (found 2026-12-31, `ScratchSettingsTests`).
+    static var settings: UserDefaults {
+        guard scratchHome != nil else { return .standard }
+        guard let store = UserDefaults(suiteName: settingsDomain) else {
+            preconditionFailure("No settings store for scratch DECANTER_HOME at \(settingsDomain)")
+        }
+        return store
     }
 
     /// Parent folder that holds every bottle's WINEPREFIX.
