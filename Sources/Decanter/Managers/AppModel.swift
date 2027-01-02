@@ -1241,27 +1241,19 @@ final class AppModel: ObservableObject {
 
     // MARK: Per-game graphics driver (DXMT)
 
-    /// Choose, for one game's executable only, whose copy of each DLL Wine loads.
-    private func setDLLOverrides(_ dlls: [String], to value: String, forExecutable exe: String,
-                                 installation: WineInstallation, env: [String: String],
-                                 console: TaskConsole?) async {
-        // NOTE THE TRAILING BACKSLASH. Written without it this concatenates to
-        // `…\AppDefaultsPeggle.exe\DllOverrides` — a key that does not exist, so every write
-        // "succeeds" against the wrong key. That exact typo shipped once already in the software-2D
-        // writer; both were introduced by a heredoc eating the final backslash, and both looked
-        // correct in review.
-        let key = #"HKCU\Software\Wine\AppDefaults\"# + exe + #"\DllOverrides"#
-        var appliedAll = true
-        for dll in dlls {
-            // Check the result — a failure that passes as success is the whole reason the
-            // registry-vs-DLL-files bug (F4) survived as long as it did.
-            let r = try? await Shell.run(installation.loader,
-                                         arguments: ["reg", "add", key, "/v", dll,
-                                                     "/t", "REG_SZ", "/d", value, "/f"],
-                                         environment: env)
-            if r?.succeeded != true { appliedAll = false }
-        }
-        if !appliedAll { console?.append("Could not set overrides for \(exe).") }
+    /// Choose whose copy of each DLL Wine loads, for these games' executables only. All in one go:
+    /// one Windows command per DLL and game was most of the wait before Steam opened.
+    /// Returns whether the settings are on disk — a failure that passes as success is the whole
+    /// reason the registry-vs-DLL-files bug (F4) survived as long as it did.
+    @discardableResult
+    private func setDLLOverrides(_ dlls: [String], to value: String, forExecutables executables: [String],
+                                 in bottle: Bottle, installation: WineInstallation,
+                                 console: TaskConsole?) async -> Bool {
+        let edits = executables.flatMap { PrefixRegistry.dllOverrides(dlls, to: value, forExecutable: $0) }
+        let applied = await PrefixRegistry.apply(edits, to: bottle, using: installation,
+                                                 environment: Wine.environment(for: bottle, using: installation))
+        if !applied { console?.append("Could not set overrides for \(executables.joined(separator: ", ")).") }
+        return applied
     }
 
     /// Games found under this bottle's Steam library, as (folder, main .exe name).
@@ -1772,21 +1764,12 @@ final class AppModel: ObservableObject {
         let size = NSScreen.main?.frame.size ?? CGSize(width: 1920, height: 1080)
         let resolution = "\(Int(size.width))x\(Int(size.height))"
 
-        _ = try? await Shell.run(installation.loader,
-                                 arguments: ["reg", "delete", #"HKCU\Software\Wine\Explorer"#,
-                                            "/v", "Desktop", "/f"],
-                                 environment: env)
-        let appKey = #"HKCU\Software\Wine\AppDefaults\"# + exe + #"\Explorer"#
-        let r1 = try? await Shell.run(installation.loader,
-                                      arguments: ["reg", "add", appKey, "/v", "Desktop",
-                                                 "/t", "REG_SZ", "/d", "Default", "/f"],
-                                      environment: env)
-        let r2 = try? await Shell.run(installation.loader,
-                                      arguments: ["reg", "add",
-                                                 #"HKCU\Software\Wine\Explorer\Desktops"#,
-                                                 "/v", "Default", "/t", "REG_SZ", "/d", resolution, "/f"],
-                                      environment: env)
-        if r1?.succeeded == true && r2?.succeeded == true {
+        let applied = await PrefixRegistry.apply([
+            .delete(#"Software\Wine\Explorer"#, "Desktop"),
+            .set(PrefixRegistry.appKey(exe, "Explorer"), "Desktop", "Default"),
+            .set(#"Software\Wine\Explorer\Desktops"#, "Default", resolution),
+        ], to: bottle, using: installation, environment: env)
+        if applied {
             console.append("Borderless fullscreen configured for \(exe) at \(resolution).")
         } else {
             console.append("Could not configure borderless fullscreen for \(exe).")
@@ -1814,11 +1797,10 @@ final class AppModel: ObservableObject {
         else { return }
         let console = TaskConsole(title: "Window")
         let env = Wine.environment(for: bottle, using: installation)
-        let appKey = #"HKCU\Software\Wine\AppDefaults\"# + exe + #"\Explorer"#
-        // Fails harmlessly ("value not found") when there was no desktop to remove.
-        _ = try? await Shell.run(installation.loader,
-                                 arguments: ["reg", "delete", appKey, "/v", "Desktop", "/f"],
-                                 environment: env)
+        if await !PrefixRegistry.apply([.delete(PrefixRegistry.appKey(exe, "Explorer"), "Desktop")],
+                                       to: bottle, using: installation, environment: env) {
+            console.append("Could not take \(exe) out of its borderless desktop.")
+        }
 
         guard exe.lowercased() == "sekiro.exe" else { return }
         guard let size = NativeWindow.currentFullscreenContentSize() else {
@@ -1894,13 +1876,17 @@ final class AppModel: ObservableObject {
     /// True when `folder` already holds exactly `source`'s DXMT DLLs. Sizes first (cheap), then
     /// contents: a rebuilt DLL can keep its exact size — the self-enabling frame-generation
     /// d3d11.dll is as long as the build it replaced — and a size-only check never installed it.
+    ///
+    /// Not `FileManager.contentsEqual`: it reads a few KB at a time, which took 1.2 s for seven games
+    /// on every Launch Steam. Reading each file in one go does the same comparison in milliseconds.
     nonisolated static func dxmtDLLsMatch(in folder: URL, source: URL) -> Bool {
-        let fm = FileManager.default
         return Paths.dxmtDLLs.allSatisfy { dll in
             let installed = folder.appendingPathComponent(dll), wanted = source.appendingPathComponent(dll)
             let a = (try? installed.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
             let b = (try? wanted.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -2
-            return a == b && fm.contentsEqual(atPath: installed.path, andPath: wanted.path)
+            guard a == b, let current = try? Data(contentsOf: installed, options: .mappedIfSafe),
+                  let new = try? Data(contentsOf: wanted, options: .mappedIfSafe) else { return false }
+            return current == new
         }
     }
 
@@ -2002,12 +1988,10 @@ final class AppModel: ObservableObject {
 
         // The DirectX 12 engine draws through Wine's own DLLs, whatever the picker was left on.
         if DirectX12Engine.isEngine(installation) {
-            let env = Wine.environment(for: bottle, using: installation)
-            for game in scoped {
-                await setDLLOverrides(DirectX12Engine.gameDLLs, to: "builtin", forExecutable: game.exe,
-                                      installation: installation, env: env, console: console)
-            }
-            return scoped.count
+            let applied = await setDLLOverrides(DirectX12Engine.gameDLLs, to: "builtin",
+                                                forExecutables: scoped.map(\.exe), in: bottle,
+                                                installation: installation, console: console)
+            return applied ? scoped.count : 0
         }
 
         // HONOUR THE BACKEND THE USER PICKED.
@@ -2034,16 +2018,12 @@ final class AppModel: ObservableObject {
             // The fix is to make WineD3D symmetric with the other three backends: write an
             // EXPLICIT per-exe override instead of relying on absence-of-override, exactly like
             // DXMT does below. `derivedEnvironment` no longer sets the global env var at all.
-            var applied = 0
-            let env = Wine.environment(for: bottle, using: installation)
-            for game in scoped {
-                await setDLLOverrides(["d3d11", "dxgi", "d3d10core"], to: "builtin",
-                                      forExecutable: game.exe, installation: installation,
-                                      env: env, console: console)
-                applied += 1
-            }
-            console?.append("WineD3D selected — set per-game graphics overrides for \(applied) game(s).")
-            return applied
+            let applied = await setDLLOverrides(Self.dxmtOverrideDLLs, to: "builtin",
+                                                forExecutables: scoped.map(\.exe), in: bottle,
+                                                installation: installation, console: console)
+            guard applied else { return 0 }
+            console?.append("WineD3D selected — set per-game graphics overrides for \(scoped.count) game(s).")
+            return scoped.count
 
         case .dxvk:
             // NOT SHIPPED COMPLETE. The engine carries `DXVK/x64/{d3d11,d3d10core}.dll` and **no
@@ -2081,8 +2061,7 @@ final class AppModel: ObservableObject {
         if games.isEmpty { console?.append("No games found for this bottle yet.") }
 
         let fm = FileManager.default
-        let env = Wine.environment(for: bottle, using: installation)
-        var done = 0
+        var ready: [(folder: URL, exe: String)] = []
         for game in games {
             // Skip COPYING the DLLs when they already match — this is what makes the call cheap
             // enough to run on every Steam launch. Size comparison is sufficient: the patched DLLs
@@ -2130,32 +2109,30 @@ final class AppModel: ObservableObject {
                     catch { console?.append("Could not write \(dll) into \(game.folder.lastPathComponent): \(error.localizedDescription)"); copied = false }
                 }
             }
-            guard copied else { continue }
-
-            // ALWAYS check/re-assert the registry writes, even when the DLL copy above was
-            // skipped. Copying the DLLs is only half the job — without the override Wine ignores
-            // them entirely and the game falls back to WineD3D, which is precisely the slow path
-            // this feature exists to avoid. Discarding the result meant a silent failure would
-            // still be reported as "installed", and the user would be left wondering why a game
-            // that Decanter said was patched still ran badly.
-            let key = #"HKCU\Software\Wine\AppDefaults\"# + game.exe + #"\DllOverrides"#
-            var overridesOK = true
-            for dll in ["d3d11", "dxgi", "d3d10core"] {
-                let args = ["reg", "add", key, "/v", dll, "/t", "REG_SZ", "/d", "native,builtin", "/f"]
-                let result = try? await Shell.run(installation.loader, arguments: args, environment: env)
-                if result?.succeeded != true { overridesOK = false }
-            }
-            guard overridesOK else {
-                console?.append("Copied the graphics DLLs for \(game.folder.lastPathComponent), "
-                                + "but could not set the Wine override — the game will still use "
-                                + "the slow renderer. Try again once nothing is running.")
-                continue
-            }
-            console?.append("Graphics driver installed for \(game.folder.lastPathComponent) (\(game.exe)).")
-            done += 1
+            if copied { ready.append(game) }
         }
-        return done
+        guard !ready.isEmpty else { return 0 }
+
+        // ALWAYS make sure of the registry settings, even when the DLL copy above was skipped.
+        // Copying the DLLs is only half the job — without the override Wine ignores them entirely and
+        // the game falls back to WineD3D, which is precisely the slow path this feature exists to
+        // avoid. Discarding the result meant a silent failure would still be reported as "installed",
+        // and the user would be left wondering why a game that Decanter said was patched ran badly.
+        guard await setDLLOverrides(Self.dxmtOverrideDLLs, to: "native,builtin",
+                                    forExecutables: ready.map(\.exe), in: bottle,
+                                    installation: installation, console: nil) else {
+            console?.append("The graphics DLLs are in place, but the Wine override could not be set — "
+                            + "games will still use the slow renderer. Try again once nothing is running.")
+            return 0
+        }
+        for game in ready {
+            console?.append("Graphics driver installed for \(game.folder.lastPathComponent) (\(game.exe)).")
+        }
+        return ready.count
     }
+
+    /// The Direct3D DLLs a game's own copy of DXMT (or Wine's WineD3D) is chosen for.
+    nonisolated private static let dxmtOverrideDLLs = ["d3d11", "dxgi", "d3d10core"]
 
     func deleteBottle(_ bottle: Bottle, removeFiles: Bool) {
         setDismissed(true, gameOf: bottle)      // deleted on purpose: auto-adding must not undo it
@@ -2404,6 +2381,7 @@ final class AppModel: ObservableObject {
             // and this bottle turning off must not silently undo what the other one asked for.
             // Bug-sweep F8: proven with `PrefixSharingTests.testSoftware2DIsWantedIfAnyBottle…`.
             let group = bottlesSharingPrefix(with: bottle)
+            var clearing: [RegistryEdit] = []
             for target in targets.sorted() {
                 if PrefixSharing.software2DWanted(forExe: target, in: group,
                                                   resolve: { self.resolvedGame(for: $0)?.executable.lastPathComponent }) {
@@ -2411,11 +2389,8 @@ final class AppModel: ObservableObject {
                                    + "this prefix still wants it.")
                     continue
                 }
-                let key = #"HKCU\Software\Wine\AppDefaults\"# + target + #"\Direct3D"#
                 console.append("Software 2D off for \(target)")
-                _ = try? await Shell.run(installation.loader,
-                                         arguments: ["reg", "delete", key, "/v", "renderer", "/f"],
-                                         environment: env)
+                clearing.append(.delete(PrefixRegistry.appKey(target, "Direct3D"), "renderer"))
             }
 
             // Deferred item, released 2026-08-23: the ON path adds `popcapgame1.exe` by name (the
@@ -2435,11 +2410,11 @@ final class AppModel: ObservableObject {
                 console.append("popcapgame1.exe left untouched — another bottle sharing this "
                                + "prefix has software rendering on and may depend on it.")
             } else {
-                let key = #"HKCU\Software\Wine\AppDefaults\popcapgame1.exe\Direct3D"#
                 console.append("Software 2D off for popcapgame1.exe")
-                _ = try? await Shell.run(installation.loader,
-                                         arguments: ["reg", "delete", key, "/v", "renderer", "/f"],
-                                         environment: env)
+                clearing.append(.delete(PrefixRegistry.appKey("popcapgame1.exe", "Direct3D"), "renderer"))
+            }
+            if await !PrefixRegistry.apply(clearing, to: bottle, using: installation, environment: env) {
+                console.append("Could not turn software 2D off.")
             }
             return
         }
@@ -2462,11 +2437,12 @@ final class AppModel: ObservableObject {
             if bottle.settings.software2D { console.append("Software 2D: no target executable found.") }
             return
         }
+        let edits = targets.sorted().map {
+            RegistryEdit.set(PrefixRegistry.appKey($0, "Direct3D"), "renderer", "no3d")
+        }
+        let applied = await PrefixRegistry.apply(edits, to: bottle, using: installation, environment: env)
         for target in targets.sorted() {
-            let key = #"HKCU\Software\Wine\AppDefaults\"# + target + #"\Direct3D"#
-            let args = ["reg", "add", key, "/v", "renderer", "/t", "REG_SZ", "/d", "no3d", "/f"]
-            console.append("Software 2D ON for \(target)")
-            _ = try? await Shell.run(installation.loader, arguments: args, environment: env)
+            console.append(applied ? "Software 2D ON for \(target)" : "Could not turn software 2D on for \(target)")
         }
     }
 
@@ -3197,7 +3173,9 @@ final class AppModel: ObservableObject {
         let env = Wine.environment(for: bottle, using: installation)
         let server = installation.loader.deletingLastPathComponent()
             .appendingPathComponent("wineserver")
-        if FileManager.default.isExecutableFile(atPath: server.path) {
+        // Nothing to stop, nothing to wait for. CrossOver keeps its lock elsewhere, so always ask there.
+        let mayBeRunning = installation.isCrossOver || PrefixRegistry.isServerRunning(prefix: bottle.url)
+        if mayBeRunning, FileManager.default.isExecutableFile(atPath: server.path) {
             _ = try? await Shell.run(server, arguments: ["-k"], environment: env)
             try? await Task.sleep(nanoseconds: 3_000_000_000)
         }
@@ -3218,6 +3196,7 @@ final class AppModel: ObservableObject {
         if !stragglers.isEmpty {
             await terminateThenKillIfNeeded(stragglers.map(\.pid))
         }
+        guard mayBeRunning || !stragglers.isEmpty else { return }
         try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
 
@@ -3310,11 +3289,10 @@ final class AppModel: ObservableObject {
     /// Steam rewrites the value whenever it runs, so this is re-applied on every quit by design.
     private func disableSteamAutoStart(in bottle: Bottle) async {
         guard let installation = installation(for: bottle) else { return }
-        _ = try? await Shell.run(
-            installation.loader,
-            arguments: ["reg", "delete", #"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"#,
-                        "/v", "Steam", "/f"],
-            environment: Wine.environment(for: bottle, using: installation))
+        let removed = await PrefixRegistry.apply(
+            [.delete(#"Software\Microsoft\Windows\CurrentVersion\Run"#, "Steam")],
+            to: bottle, using: installation, environment: Wine.environment(for: bottle, using: installation))
+        if !removed { NSLog("Decanter: couldn't remove Steam's auto-start entry in \(bottle.name).") }
     }
 
     /// Stop Steam and everything else running in this bottle.

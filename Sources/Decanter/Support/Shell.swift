@@ -16,23 +16,75 @@ final class ProcessHandle {
     func terminate() { if process.isRunning { process.terminate() } }
 }
 
-/// Thread-safe byte accumulator used while draining pipes.
-private final class OutputCollector {
-    private let lock = NSLock()
-    private var buffer = Data()
-    func append(_ data: Data) { lock.lock(); buffer.append(data); lock.unlock() }
-    var string: String { lock.lock(); defer { lock.unlock() }; return String(decoding: buffer, as: UTF8.self) }
+/// One output pipe of a command, and what has come out of it.
+///
+/// A Windows command starts background helpers (services.exe, explorer.exe…) that inherit the pipe and
+/// hold it open for about 3 s after the command is done, or for hours if Steam joins them. So "read
+/// until the pipe closes" waits for THEM. That is how each registry write came to take 3.5 s too long.
+/// `finish` takes only what is in the pipe already, which is everything a finished process wrote. The
+/// helpers can go on writing: it is read and dropped until they close their end.
+private final class OutputPipe {
+    let pipe = Pipe()
+    private let queue = DispatchQueue(label: "com.decanter.shell.output")
+    private let source: DispatchSourceRead
+    private var collected = Data()
+    private var isFinished = false
+
+    /// A pipe holds at most 64 KB, so this is more than a finished process can have left in it. It
+    /// stops `finish` from reading for ever when a helper writes without end.
+    private static let mostLeftInPipe = 1 << 18
+    private static let chunk = 1 << 16
+
+    init() {
+        let handle = pipe.fileHandleForReading
+        let descriptor = handle.fileDescriptor
+        _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
+        source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        // Strong on purpose: this object lives until the last writer closes the pipe.
+        source.setEventHandler { _ = self.readChunk() }
+        source.setCancelHandler { try? handle.close() }
+        source.resume()
+    }
+
+    /// Everything the command wrote. Call it once its process has ended.
+    func finish() -> String {
+        queue.sync {
+            var left = Self.mostLeftInPipe
+            while left > 0 {
+                let count = readChunk()
+                if count <= 0 { break }
+                left -= count
+            }
+            isFinished = true
+            defer { collected = Data() }
+            return String(decoding: collected, as: UTF8.self)
+        }
+    }
+
+    /// The command never started, so nobody will close the pipe.
+    func abandon() { source.cancel() }
+
+    private func readChunk() -> Int {
+        guard !source.isCancelled else { return 0 }
+        var buffer = [UInt8](repeating: 0, count: Self.chunk)
+        var count = 0
+        repeat {
+            count = read(Int32(source.handle), &buffer, buffer.count)
+        } while count < 0 && errno == EINTR
+        if count > 0, !isFinished { collected.append(contentsOf: buffer[0..<count]) }
+        if count == 0 || (count < 0 && errno != EAGAIN) { source.cancel() }
+        return count
+    }
 }
 
-/// Thread-safe "resume this continuation exactly once" gate, same shape as `OutputCollector`.
+/// Thread-safe "resume this continuation exactly once" gate, same shape as `OutputPipe`'s queue.
 ///
 /// The deadline task and the natural `terminationHandler` in `Shell.run` can BOTH try to resume
 /// the same checked continuation — killing a process still ends in a real exit, which fires
 /// `terminationHandler` after the deadline task has already resumed with a timeout error.
 /// Resuming a checked continuation twice is a crash, not a warning. A plain captured `var` here
 /// would also trip Swift 6's strict-concurrency check, since it'd be mutated from two concurrent
-/// closures — wrapping it in a class with its own lock, like `OutputCollector` above, sidesteps
-/// both problems at once.
+/// closures — wrapping it in a class with its own lock sidesteps both problems at once.
 private final class ResumeGuard {
     private let lock = NSLock()
     private var done = false
@@ -88,37 +140,25 @@ enum Shell {
             if let environment { process.environment = environment }
             if let currentDirectory { process.currentDirectoryURL = currentDirectory }
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            process.standardOutput = outPipe
-            process.standardError = errPipe
-
-            let out = OutputCollector()
-            let err = OutputCollector()
-            outPipe.fileHandleForReading.readabilityHandler = { out.append($0.availableData) }
-            errPipe.fileHandleForReading.readabilityHandler = { err.append($0.availableData) }
+            let out = OutputPipe()
+            let err = OutputPipe()
+            process.standardOutput = out.pipe
+            process.standardError = err.pipe
 
             let resumeGuard = ResumeGuard()
 
             process.terminationHandler = { proc in
-                outPipe.fileHandleForReading.readabilityHandler = nil
-                errPipe.fileHandleForReading.readabilityHandler = nil
-                // The termination handler can fire before the readability handlers have drained
-                // everything, which truncates output. The write ends are closed now (process
-                // exited), so read whatever remains — this can't block.
-                if let rest = try? outPipe.fileHandleForReading.readToEnd() { out.append(rest) }
-                if let rest = try? errPipe.fileHandleForReading.readToEnd() { err.append(rest) }
+                let result = CommandResult(exitCode: proc.terminationStatus,
+                                           stdout: out.finish(), stderr: err.finish())
                 guard resumeGuard.claim() else { return }
-                continuation.resume(returning: CommandResult(
-                    exitCode: proc.terminationStatus,
-                    stdout: out.string,
-                    stderr: err.string
-                ))
+                continuation.resume(returning: result)
             }
 
             do {
                 try process.run()
             } catch {
+                out.abandon()
+                err.abandon()
                 guard resumeGuard.claim() else { return }
                 continuation.resume(throwing: error)
                 return

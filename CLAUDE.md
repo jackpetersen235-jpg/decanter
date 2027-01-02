@@ -303,7 +303,7 @@ Read [`docs/DIRECTX12.md`](docs/DIRECTX12.md) first. A second Wine (`WineDX12/`,
 - ⚠️ **It is not a clone of the tuned engine.** Loop over `EngineProfile.switchable`, never `allCases`, for
   anything that clones, resets, patches or offers engines. `DirectX12EngineTests` pins this.
 - Its Steam and the usual one can't both be signed in: Play quits the other first (`makeWayForSteam`).
-- Measured: Play to game window 100 s from a cold start; after the game ends, Rockstar's programs are
+- Measured: Play to game window 88 s with the usual Steam open (110 s before the speed-up below); after the game ends, Rockstar's programs are
   all gone within 30 s, so `isAnyGameRunning` needs no exceptions for them.
 - **Live on Jack's Mac since 2027-01-01**, both directions tested from the real app: usual Steam open, Play on Red
   Dead → closed in 1 s, menu after 1 min 50 s; game closed → its Steam quit by itself within 75 s; Launch Steam with
@@ -311,8 +311,28 @@ Read [`docs/DIRECTX12.md`](docs/DIRECTX12.md) first. A second Wine (`WineDX12/`,
   runs `gldriverquery64`, `vulkandriverquery` and `hardwareupdater` for a second each while it starts, and they
   counted as games. `GameScanner.steamOwnExecutables` now lists them. When something is wrongly
   "a game", sample `ps -Ao comm=` every 50 ms during a Steam start; these are gone before you can look.
-- Spotted, not fixed: from a full stop, every `reg add` in `installGraphicsDriver` boots the prefix again (~3.5 s), so
-  Launch Steam on the shared bottle (7 games x 3 DLLs) takes ~95 s, most of it that. One `reg import` would do it all.
+
+## Launch Steam: 95 s → 1 s (2027-01-01)
+
+From fully closed, Launch Steam on the shared bottle took ~95 s before steam.exe even started; now ~1 s (signed in
+after ~10 s). Play on Red Dead's settings step: 27.7 s → 0.3 s. `--quit-steam` over nine entries: ~90 s → 7 s. Three causes:
+1. ⚠️ **`Shell.run` waited for the command's leftovers.** It read the output pipe until it CLOSED; a Windows command from
+   a stopped prefix starts services.exe and friends, which inherit the pipe and live ~3 s longer. So each `wine reg add`
+   took 3.5 s too long AND the prefix was stopped again before the next one. The old comment said "this can't block".
+   `OutputPipe` now takes what the finished process wrote and drains the rest in the background (never close the read
+   end: the helpers still write to it). Three `ShellTests` pin it; they fail on the old code.
+2. **One write per value → one `reg import`, or none** (`PrefixRegistry`). Every per-launch setting goes through
+   `PrefixRegistry.apply`. It skips only when no wineserver runs in the prefix (the lock on
+   `/tmp/.wine-<uid>/server-<dev>-<inode>/lock`, which is how Wine itself tells) AND `user.reg` already says so. That
+   keeps F4 and does not reopen F10: F10's objection is to `reg query`, and to a file a running server is ahead of.
+   New per-game registry setting? Add a `RegistryEdit`, never a `wine reg add`.
+3. `FileManager.contentsEqual` took 1.2 s for seven games' DXMT DLLs (tiny reads); `Data ==` takes milliseconds.
+
+Checked on clones, both engines: whole `user.reg` identical to what the old code wrote after everything was wiped, one
+value wrong and one missing, and memory wrong while the file looked right; first-time setup gives the same Windows settings.
+⚠️ Testing by hand: start the prefix with the bottle's sync setting (`WINEMSYNC=1`). Wine refuses to mix, every command
+then fails at once, and both old and new code look broken.
+⚠️ `swift test --parallel` fails `ScratchSettingsTests` (two tests share one real settings key); run it serially.
 
 ## Sharing with someone else
 
@@ -1455,7 +1475,7 @@ never skips the other. **Verified live after the fix**, override restored to
 `['d3d10core', 'd3d11', 'dxgi']`, DLLs left untouched (copy still correctly skipped), and Sekiro/
 JJBA's own overrides unchanged throughout — the per-bottle scoping from item 1 still holds.
 
-**Cost trade-off, accepted deliberately:** the override is now unconditionally re-asserted
+**Cost trade-off, accepted deliberately** (the cost is gone since 2027-01-01, see "Launch Steam: 95 s → 1 s")**:** the override is now unconditionally re-asserted
 (`reg add`, a few subprocess spawns) on every call, even when nothing changed — this runs on every
 Steam launch. Deliberately NOT guarded behind a `reg query` check: this project already learned
 that `reg query` lies while wineserver is running (see "Peggle SOLVED" above), so an idempotent

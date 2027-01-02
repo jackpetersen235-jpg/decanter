@@ -103,6 +103,43 @@ final class ShellTests: XCTestCase {
         }
     }
 
+    /// Windows commands start background helpers that inherit the output pipe and live on for seconds.
+    /// `run` waited for them too, so every registry write took ~3.5 s more than the write itself and
+    /// Launch Steam about 95 s (2027-01-01). The command is done when ITS process is done.
+    func testRunDoesNotWaitForAHelperTheCommandLeftRunning() async throws {
+        let start = Date()
+        let result = try await Shell.run(URL(fileURLWithPath: "/bin/sh"),
+                                         arguments: ["-c", "sleep 4 & echo done; echo oops >&2"], timeout: 10)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "waited for the helper")
+        XCTAssertEqual(result.stdout, "done\n")
+        XCTAssertEqual(result.stderr, "oops\n")
+    }
+
+    /// The helper keeps its end of the pipe. It must be able to go on writing after `run` returned:
+    /// more than the pipe holds, without blocking and without a broken pipe.
+    func testAHelperLeftRunningCanKeepWriting() async throws {
+        let marker = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShellTests-helper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let script = "(sleep 0.3; yes | head -c 1000000 && touch '\(marker.path)') & echo started"
+        let result = try await Shell.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], timeout: 10)
+        XCTAssertEqual(result.stdout, "started\n")
+
+        for _ in 0..<50 where !FileManager.default.fileExists(atPath: marker.path) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "the helper got stuck or was killed")
+    }
+
+    /// A helper that never stops writing must not keep `run` reading for ever.
+    func testRunReturnsWhileAHelperWritesWithoutEnd() async throws {
+        let start = Date()
+        let result = try await Shell.run(URL(fileURLWithPath: "/bin/sh"),
+                                         arguments: ["-c", "(yes & sleep 3; kill $!) & echo done"], timeout: 10)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertTrue(result.stdout.contains("done"))
+    }
+
     /// `currentDirectory` is new (added to fix a real bug: a direct-exe game with no explicit
     /// working directory inherited DECANTER'S OWN cwd and wrote a save/config file into whatever
     /// directory happened to be current when Decanter itself launched — see AppModel's direct-exe

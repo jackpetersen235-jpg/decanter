@@ -17,10 +17,12 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"
 SRC=(Models/Bottle Models/BottleSettings Models/BottleList Models/BottleSetupState Models/DockMenuEntries
      Models/AutoAddGames Models/UpdateCheck Models/ProblemReport Models/PrefixSharing Models/SteamLibraries Support/Paths Support/SekiroGraphicsConfig Support/Quarantine
      Managers/Steam Managers/LaunchWait Managers/EngineDownloadProgress Managers/SteamBootstrapProgress Managers/GameScanner
-     Managers/NativeWindow Managers/Uninstaller Managers/VideoSupport Managers/RockstarLauncher Support/Shell)
+     Managers/NativeWindow Managers/Uninstaller Managers/VideoSupport Managers/RockstarLauncher Support/Shell
+     Wine/WineInstallation Wine/PrefixRegistry)
 DEFAULT_TESTS=(ProblemReportTests SteamBootstrapProgressTests UpdateCheckTests AutoAddGamesTests DockMenuEntriesTests EngineDownloadProgressTests BottleSetupStateTests
      BottleListTests GameScannerTests NativeWindowTests SteamLogonTests LaunchWaitTests
-     SteamProcessTests UninstallerTests QuarantineTests ScratchSettingsTests RockstarLauncherTests)
+     SteamProcessTests UninstallerTests QuarantineTests ScratchSettingsTests RockstarLauncherTests
+     PrefixRegistryTests)
 [ $# -eq 0 ] && set -- "${DEFAULT_TESTS[@]}"
 
 FILES=("$H/Shim.swift")
