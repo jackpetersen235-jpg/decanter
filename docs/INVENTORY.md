@@ -20,6 +20,9 @@ State as of **2026-07-16**. Machine: M5 MacBook Air, macOS Tahoe 26.5.2, 10 GPU 
 | `└ Assets/icon-1024.png` | Final 1024² icon master, wizard at 96 % height on white |
 | `└ docs/` | `GAMING-STACK.md`, `INVENTORY.md` |
 | `~/Applications/Sekiro.app` | **809 MB** — the thing that actually launches Sekiro. Contains a **cloned Wine tree** at `Contents/Frameworks/Wine` (APFS clone, ~0 real disk). Icon from Steam box art. Unsigned (deliberate). |
+| `~/Library/Application Support/Decanter/WineDX12/` | **Since 2027-01-01.** Second engine, for Red Dead Redemption 2 only: Wine 10 (Sikarugir) + Apple's D3DMetal, 1.0 GB. Recipe: `docs/DIRECTX12.md`. Never to be shared |
+| `~/Library/Application Support/Decanter/Bottles/Red Dead Redemption 2/` | Its Windows setup, with its own Steam, Rockstar launcher and saves |
+| `~/Library/Application Support/Decanter/Backups/rdr2-*` | The first session's saves, and `bottles.json` from before the switch |
 
 > To rebuild the icon: master is `Assets/icon-1024.png` → iconset → `iconutil`.
 > **Must pass `sips -s format png`** or iconutil fails cryptically.

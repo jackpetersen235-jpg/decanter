@@ -58,7 +58,8 @@ final class AppModel: ObservableObject {
         isAutoAdding = true
         defer { isAutoAdding = false }
         var seen = Set<String>()
-        let prefixes = bottles.filter(\.isInitialized).map(\.url.standardizedFileURL)
+        let prefixes = bottles.filter { $0.isInitialized && !$0.settings.usesDirectX12Engine }
+            .map(\.url.standardizedFileURL)
             .filter { seen.insert(PrefixSharing.key(for: $0)).inserted }
         guard !prefixes.isEmpty else { return }
         let found = await Task.detached { AppModel.scanForGames(in: prefixes) }.value
@@ -746,7 +747,13 @@ final class AppModel: ObservableObject {
         if let id = defaultInstallationID, let match = installations.first(where: { $0.id == id }) {
             return match
         }
-        return installations.first
+        return defaultCandidates.first
+    }
+
+    /// The Wine builds that can be the default for new bottles: all but the DirectX 12 engine, which
+    /// only runs bottles made for it.
+    var defaultCandidates: [WineInstallation] {
+        installations.filter { !DirectX12Engine.isEngine($0) }
     }
 
     /// Decanter's own downloaded engine, if it is actually on disk.
@@ -827,6 +834,8 @@ final class AppModel: ObservableObject {
            }) {
             return match
         }
+        // Its Windows setup was made by a different Wine, which no other engine may open.
+        if bottle.settings.usesDirectX12Engine { return nil }
         if let dir = bottle.wineBinDirectory,
            let match = installations.first(where: { $0.binDirectory == dir }) {
             return match
@@ -842,6 +851,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setEngineProfile(_ profile: EngineProfile, for bottle: Bottle) async -> String? {
         if (bottle.settings.engineProfile ?? .offline) == profile { return nil }   // nothing to do
+        if profile == .directX12 || bottle.settings.usesDirectX12Engine {
+            return "The DirectX 12 engine is a different Wine with its own Windows setup, so a bottle "
+                + "can't be moved onto or off it."
+        }
         // Wine holds the engine tree open; swapping underneath a live process is asking for a
         // half-loaded DLL set. Refuse rather than produce a confusing crash later.
         // Both are async, so evaluate them separately — `||` takes an autoclosure and cannot await.
@@ -915,7 +928,7 @@ final class AppModel: ObservableObject {
         if !resolves {
             // Prefer Decanter's own engine over whatever happens to be discovered first: on a Mac
             // with Whisky installed, "first" is wine-7.7, which cannot run modern Steam.
-            defaultInstallationID = decanterEngine?.id ?? installations.first?.id
+            defaultInstallationID = decanterEngine?.id ?? defaultCandidates.first?.id
         }
         isRosettaInstalled = SystemChecks.isRosettaInstalled
         // Best-effort version labels in the background.
@@ -1094,6 +1107,7 @@ final class AppModel: ObservableObject {
         case .offline: return Paths.wineEngineRoot
         case .online:  return Paths.onlineEngineRoot
         case .legacy:  return Paths.legacyEngineRoot
+        case .directX12: return Paths.directX12EngineRoot
         }
     }
 
@@ -1124,7 +1138,7 @@ final class AppModel: ObservableObject {
     /// gets them. Other people's Wine builds (Whisky, CrossOver) are left alone.
     func ensureVideoSupport() async {
         guard let bundle = Paths.bundledVideoSupport else { return }
-        let engines = EngineProfile.allCases.filter(isEngineInstalled)
+        let engines = EngineProfile.switchable.filter(isEngineInstalled)   // the DirectX 12 one has its own
             .map { Self.engineRoot(for: $0).appendingPathComponent("Libraries", isDirectory: true) }
         for (_, problem) in await VideoSupport.ensureInstalled(from: bundle, inEngines: engines) {
             TaskConsole(title: "Movies").append(
@@ -1146,6 +1160,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func cloneEngine(for profile: EngineProfile, console: TaskConsole? = nil) async -> Bool {
         guard profile != .offline else { return true }        // offline IS the source
+        guard EngineProfile.switchable.contains(profile) else {
+            console?.append("The \(profile.label) engine isn't a copy of the main one, so Decanter can't make it.")
+            return false
+        }
         if isEngineInstalled(profile) {
             console?.append("\(profile.label) engine already present."); return true
         }
@@ -1190,6 +1208,11 @@ final class AppModel: ObservableObject {
             console?.append("The tuned engine is the source — reinstall it via Setup Assistant instead.")
             return false
         }
+        // Resetting deletes first. This one can't be made again from the main engine.
+        guard EngineProfile.switchable.contains(profile) else {
+            console?.append("The \(profile.label) engine was set up by hand and can't be reset.")
+            return false
+        }
         // Awaited separately: `||` short-circuits through an autoclosure, which cannot carry an
         // async call. Both checks are wanted anyway.
         let steamUp = await isSteamRunning()
@@ -1217,6 +1240,29 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Per-game graphics driver (DXMT)
+
+    /// Choose, for one game's executable only, whose copy of each DLL Wine loads.
+    private func setDLLOverrides(_ dlls: [String], to value: String, forExecutable exe: String,
+                                 installation: WineInstallation, env: [String: String],
+                                 console: TaskConsole?) async {
+        // NOTE THE TRAILING BACKSLASH. Written without it this concatenates to
+        // `…\AppDefaultsPeggle.exe\DllOverrides` — a key that does not exist, so every write
+        // "succeeds" against the wrong key. That exact typo shipped once already in the software-2D
+        // writer; both were introduced by a heredoc eating the final backslash, and both looked
+        // correct in review.
+        let key = #"HKCU\Software\Wine\AppDefaults\"# + exe + #"\DllOverrides"#
+        var appliedAll = true
+        for dll in dlls {
+            // Check the result — a failure that passes as success is the whole reason the
+            // registry-vs-DLL-files bug (F4) survived as long as it did.
+            let r = try? await Shell.run(installation.loader,
+                                         arguments: ["reg", "add", key, "/v", dll,
+                                                     "/t", "REG_SZ", "/d", value, "/f"],
+                                         environment: env)
+            if r?.succeeded != true { appliedAll = false }
+        }
+        if !appliedAll { console?.append("Could not set overrides for \(exe).") }
+    }
 
     /// Games found under this bottle's Steam library, as (folder, main .exe name).
     ///
@@ -1376,9 +1422,12 @@ final class AppModel: ObservableObject {
     ///
     /// Distinct, not per-bottle: three of this project's bottles share `Steam-Wine11`, so scanning
     /// per bottle listed every game three times.
+    ///
+    /// Without the DirectX 12 setups: their Steam lists every game on a shared drive, and a game
+    /// added from there would be opened with the wrong engine.
     var scannablePrefixes: [URL] {
         var seen = Set<String>()
-        return bottles.compactMap { bottle in
+        return bottles.filter { !$0.settings.usesDirectX12Engine }.compactMap { bottle in
             let prefix = bottle.url.standardizedFileURL
             return seen.insert(prefix.path).inserted ? prefix : nil
         }
@@ -1422,7 +1471,9 @@ final class AppModel: ObservableObject {
     /// will do, and keeps the two from drifting apart again.
     func existingBottle(for game: GameScanner.FoundGame) -> Bottle? {
         bottles.first { bottle in
-            guard bottle.url.standardizedFileURL.path == game.prefix.path else { return false }
+            // A DirectX 12 bottle plays the same files from a Windows setup of its own.
+            guard bottle.url.standardizedFileURL.path == game.prefix.path
+                    || bottle.settings.usesDirectX12Engine else { return false }
             return resolvedGame(for: bottle)?.executable.path == game.executable.path
         }
     }
@@ -1438,6 +1489,13 @@ final class AppModel: ObservableObject {
         guard let installation = defaultInstallation else { return nil }
         var bottle = Bottle(name: uniqueBottleName(name.isEmpty ? game.name : name), url: game.prefix)
         bottle.wineBinDirectory = installation.binDirectory
+        // A program picked by hand out of a DirectX 12 setup stays on that setup's engine.
+        if bottles.contains(where: { $0.settings.usesDirectX12Engine
+            && PrefixSharing.key(for: $0.url) == PrefixSharing.key(for: bottle.url) }) {
+            bottle.settings.engineProfile = .directX12
+            bottle.settings.graphics = .d3dmetal
+            bottle.wineBinDirectory = Paths.directX12EngineBin
+        }
         bottle.isInitialized = true          // the prefix already exists and is booted
         if let id = game.appID {
             bottle.settings.steamAppID = id
@@ -1942,6 +2000,16 @@ final class AppModel: ObservableObject {
             }
         }
 
+        // The DirectX 12 engine draws through Wine's own DLLs, whatever the picker was left on.
+        if DirectX12Engine.isEngine(installation) {
+            let env = Wine.environment(for: bottle, using: installation)
+            for game in scoped {
+                await setDLLOverrides(DirectX12Engine.gameDLLs, to: "builtin", forExecutable: game.exe,
+                                      installation: installation, env: env, console: console)
+            }
+            return scoped.count
+        }
+
         // HONOUR THE BACKEND THE USER PICKED.
         //
         // This used to install DXMT unconditionally, so 3 of the 4 options in Configuration ▸
@@ -1969,25 +2037,9 @@ final class AppModel: ObservableObject {
             var applied = 0
             let env = Wine.environment(for: bottle, using: installation)
             for game in scoped {
-                // NOTE THE TRAILING BACKSLASH. Written without it this concatenates to
-                // `…\AppDefaultsPeggle.exe\DllOverrides` — a key that does not exist, so every
-                // write "succeeds" against the wrong key. That exact typo shipped once already in
-                // the software-2D writer; both were introduced by a heredoc eating the final
-                // backslash, and both looked correct in review.
-                let key = #"HKCU\Software\Wine\AppDefaults\"# + game.exe + #"\DllOverrides"#
-                var appliedAll = true
-                for dll in ["d3d11", "dxgi", "d3d10core"] {
-                    // Check the result — a failure that passes as success is the whole reason the
-                    // registry-vs-DLL-files bug (F4) survived as long as it did.
-                    let r = try? await Shell.run(installation.loader,
-                                                 arguments: ["reg", "add", key, "/v", dll,
-                                                            "/t", "REG_SZ", "/d", "builtin", "/f"],
-                                                 environment: env)
-                    if r?.succeeded != true { appliedAll = false }
-                }
-                if !appliedAll {
-                    console?.append("Could not set overrides for \(game.exe).")
-                }
+                await setDLLOverrides(["d3d11", "dxgi", "d3d10core"], to: "builtin",
+                                      forExecutable: game.exe, installation: installation,
+                                      env: env, console: console)
                 applied += 1
             }
             console?.append("WineD3D selected — set per-game graphics overrides for \(applied) game(s).")
@@ -2574,7 +2626,9 @@ final class AppModel: ObservableObject {
         selectedBottleID = id
         pendingWarmStartTask?.cancel()
         guard let id, let bottle = bottles.first(where: { $0.id == id }),
-              bottle.settings.steamArguments.contains("-applaunch") else { return }
+              bottle.settings.steamArguments.contains("-applaunch"),
+              // Its Steam would sign the usual one out. That has to wait for Play (`makeWayForSteam`).
+              !bottle.settings.usesDirectX12Engine else { return }
         let prefixKey = PrefixSharing.key(for: bottle.url)
         pendingWarmStartTask = Task {
             // Debounce: give arrow-key browsing a moment to settle before committing to a boot
@@ -2595,9 +2649,10 @@ final class AppModel: ObservableObject {
             // Selecting a bottle right after Quit Steam must not start Steam inside the quit — see
             // `quitSteam` for the four-minute launch that cost.
             await waitForSteamQuit(in: bottle)
-            guard await !isSteamRunning() else { return }   // already up — nothing to warm
+            defer { warmStartTasks[prefixKey] = nil }
+            guard await !isSteamRunning(), !Task.isCancelled else { return }   // already up — nothing to warm
             warmingPrefixKeys.insert(prefixKey)
-            defer { warmingPrefixKeys.remove(prefixKey); warmStartTasks[prefixKey] = nil }
+            defer { warmingPrefixKeys.remove(prefixKey) }
 
             let flags = bottle.isSteamBootstrapped
                 ? "-silent -no-cef-sandbox -skipinitialbootstrap"
@@ -2614,6 +2669,86 @@ final class AppModel: ObservableObject {
         }
         warmStartTasks[prefixKey] = task
         await task.value
+    }
+
+    // MARK: DirectX 12 engine
+
+    /// Bottles whose Steam, running or being started, has to close before `bottle`'s can start.
+    private func steamsInTheWay(of bottle: Bottle) async -> [Bottle] {
+        guard bottles.contains(where: \.settings.usesDirectX12Engine) else { return [] }
+        let warming = bottles.filter { warmStartTasks[PrefixSharing.key(for: $0.url)] != nil }
+        return Self.steamsInTheWay(of: bottle,
+                                   steamPrefixes: await runningSteamPrefixes() + warming.map(\.url.path),
+                                   in: bottles)
+    }
+
+    /// Steam allows one sign-in per account at a time, and a DirectX 12 bottle has a Steam of its
+    /// own, so starting either signs the other out. Two bottles of Decanter's usual kind are left
+    /// to the launch code, as before.
+    nonisolated static func steamsInTheWay(of bottle: Bottle, steamPrefixes: [String],
+                                           in bottles: [Bottle]) -> [Bottle] {
+        bottlesToQuit(steamPrefixes: steamPrefixes, in: bottles, excluding: bottle)
+            .filter { bottle.settings.usesDirectX12Engine || $0.settings.usesDirectX12Engine }
+    }
+
+    /// Everything a launch needs when the DirectX 12 engine is involved on either side. Returns why
+    /// the launch can't go ahead, or nil when it can, which is at once if no bottle uses that engine.
+    private func prepareDirectX12Launch(of bottle: Bottle) async -> String? {
+        if bottle.settings.usesDirectX12Engine, installation(for: bottle) == nil {
+            return "The DirectX 12 engine isn't installed. It belongs in "
+                + "\(Paths.directX12EngineRoot.path)."
+        }
+        if let reason = await makeWayForSteam(of: bottle) { return reason }
+        if bottle.settings.usesDirectX12Engine { await repairRockstarLauncher(in: bottle) }
+        return nil
+    }
+
+    /// Quit the Steam that would be signed out, unless a game is open in it.
+    private func makeWayForSteam(of bottle: Bottle) async -> String? {
+        for other in await steamsInTheWay(of: bottle) {
+            let separate = bottle.settings.usesDirectX12Engine ? bottle.name : other.name
+            if await isAnyGameRunning() {
+                return "A game or installer is still open, and Steam is running in \(other.name). Close the "
+                    + "game first, then press Play again. \(separate) has a Steam of its own, and only one "
+                    + "can be signed in at a time."
+            }
+            let key = PrefixSharing.key(for: other.url)
+            await waitForCloudSaves(prefixKey: key)
+            pendingWarmStartTask?.cancel()
+            warmStartTasks[key]?.cancel()
+            warmStartedPrefixKeys.remove(key)
+            TaskConsole(title: "Steam").append(
+                "Quitting Steam in \(other.name): \(separate) has a Steam of its own, and only one can be "
+                + "signed in at a time.")
+            guard await quitSteam(in: other) else {
+                return lastQuitSteamFailure ?? "Steam in \(other.name) didn't quit."
+            }
+        }
+        return nil
+    }
+
+    /// A game that has just closed may still be uploading its saves, which `reapSteamAfterGame` is
+    /// waiting for. Quitting Steam now would lose them. Capped, because it also waits for games that
+    /// never opened.
+    private func waitForCloudSaves(prefixKey: String) async {
+        for _ in 0..<12 {
+            let isReaping = bottles.contains {
+                reapingBottleIDs.contains($0.id) && PrefixSharing.key(for: $0.url) == prefixKey
+            }
+            guard isReaping else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+    }
+
+    private func repairRockstarLauncher(in bottle: Bottle) async {
+        let library = RockstarLauncher.browserLibrary(inDriveC: bottle.driveC)
+        do {
+            let repaired = try await Task.detached { try RockstarLauncher.repairBrowser(at: library) }.value
+            if repaired { TaskConsole(title: "Rockstar").append("Repaired Rockstar's launcher after an update.") }
+        } catch {
+            TaskConsole(title: "Rockstar").append(
+                "Rockstar's launcher may not open: \(error.localizedDescription)")
+        }
     }
 
     /// Launch the Steam client already installed in the bottle.
@@ -2636,7 +2771,7 @@ final class AppModel: ObservableObject {
             }
             // For a plain Steam launcher, a second click while Steam runs should just focus it —
             // this is what fixes "every click reopens Steam".
-            if !isGameLauncher, await isSteamRunning() {
+            if !isGameLauncher, await isSteamRunning(), await steamsInTheWay(of: bottle).isEmpty {
                 // Steam's PROCESS existing is not the same as Steam being usable. After a crash or
                 // a hard kill, steam.exe can linger for hours with no window — and focusing
                 // nothing made Decanter look broken ("Steam won't launch") while it was in fact
@@ -2648,6 +2783,11 @@ final class AppModel: ObservableObject {
             launchingBottleIDs.insert(bottle.id)
 
             // Safe here: the launch is claimed, so a second click short-circuits above.
+            if let reason = await holdingLaunch(of: bottle, { await prepareDirectX12Launch(of: bottle) }) {
+                launchingBottleIDs.remove(bottle.id)
+                lastLaunchFailure = FailureCode.launch.tag(reason)
+                return
+            }
             // Nothing may touch the prefix while a Quit Steam is still tearing it down.
             await waitForSteamQuit(in: bottle)
             await ensureVideoSupport()
@@ -3542,6 +3682,7 @@ final class AppModel: ObservableObject {
         let baseline = logons()
         for _ in 0..<(timeout / 2) {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return false }
             if logons() > baseline {
                 // The client logs on slightly before it is ready to answer the game.
                 try? await Task.sleep(nanoseconds: 5_000_000_000)

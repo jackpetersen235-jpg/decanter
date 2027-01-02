@@ -25,6 +25,8 @@ enum Wine {
             // a profile through `installations`. Creating the directory is not enough — the clone
             // succeeded and switching to it still failed with "That engine isn't available".
             ("Decanter Engine (Legacy)", Paths.legacyEngineBin.path),
+            // Only there if somebody set it up by hand, and never the default (`DirectX12Engine`).
+            ("Decanter Engine (DirectX 12)", Paths.directX12EngineBin.path),
             // Non-sandboxed WhiskyWine (manual install of Libraries.tar.gz) — the working build.
             ("Whisky", "\(home)/Library/Application Support/com.isaacmarovitz.Whisky/Libraries/Wine/bin"),
             // Whisky.app is sandboxed: its Wine lives inside the app container.
@@ -102,6 +104,10 @@ enum Wine {
         if FileManager.default.fileExists(atPath: installation.libDirectory.path) {
             let existing = env["DYLD_FALLBACK_LIBRARY_PATH"] ?? "/usr/local/lib:/usr/lib"
             env["DYLD_FALLBACK_LIBRARY_PATH"] = "\(installation.libDirectory.path):\(existing)"
+        }
+
+        if DirectX12Engine.isEngine(installation) {
+            env.merge(DirectX12Engine.environment()) { _, engine in engine }
         }
 
         // GStreamer's list of its plugins, kept beside them so it goes when the engine does. Without

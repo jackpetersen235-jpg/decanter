@@ -104,6 +104,7 @@ struct SetupView: View {
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain)
+            .disabled(!model.defaultCandidates.contains(installation))
             .accessibilityLabel(model.defaultInstallationID == installation.id
                                 ? "Default Wine installation" : "Set as default Wine installation")
             VStack(alignment: .leading, spacing: 1) {

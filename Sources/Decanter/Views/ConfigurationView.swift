@@ -98,6 +98,80 @@ struct ConfigurationView: View {
         Text(text).font(.caption).foregroundStyle(.secondary)
     }
 
+    /// Nothing to choose here: the bottle was made for this engine and stays on it.
+    private var directX12Section: some View {
+        Section("Engine") {
+            LabeledContent {
+                Text(EngineProfile.directX12.label)
+            } label: {
+                Text("Play mode")
+                subtitle(EngineProfile.directX12.detail + " This bottle has its own Steam, so "
+                         + "Decanter quits your usual one when you press Play.")
+            }
+        }
+    }
+
+    private var playModeSection: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { bottle.settings.engineProfile ?? .offline },
+                set: { profile in
+                    // Routed through the model rather than written straight to the binding:
+                    // choosing Online may need to create that engine first, and the switch has
+                    // to be refused while the game is running.
+                    switchingEngine = true
+                    engineError = nil
+                    Task {
+                        engineError = await model.setEngineProfile(profile, for: bottle)
+                        switchingEngine = false
+                    }
+                })) {
+                ForEach(EngineProfile.switchable) { Text($0.label).tag($0) }
+            } label: {
+                Text("Play mode")
+                subtitle((bottle.settings.engineProfile ?? .offline).detail)
+            }
+            .disabled(switchingEngine)
+
+            if switchingEngine {
+                Text("Setting up…").font(.caption).foregroundStyle(.secondary)
+            }
+            if let engineError {
+                StatusNote(engineError)
+            }
+
+            if (bottle.settings.engineProfile ?? .offline) == .online {
+                // (No Divider above this: a grouped Form draws one as an empty row.)
+                LabeledContent {
+                    Button(switchingEngine ? "Working…" : "Reset Online Engine") {
+                        switchingEngine = true
+                        engineError = nil
+                        Task {
+                            let ok = await model.resetOnlineEngine()
+                            engineError = ok ? nil : "Quit Steam and any running game first."
+                            switchingEngine = false
+                        }
+                    }
+                    .disabled(switchingEngine)
+                } label: {
+                    Text("Online engine")
+                    subtitle("Restores a fresh copy from the offline engine if online play stops "
+                         + "working. Takes about a second and never touches your offline setup.")
+                }
+            }
+        } header: {
+            Text("Engine")
+        } footer: {
+            // Leading, explicitly: a macOS Form lays a multi-line footer out trailing-aligned,
+            // which left its second line hanging off the right edge.
+            Text("Both modes share this bottle — same games, same saves, same Steam login. "
+                 + "Only the engine differs, so online changes can't affect your offline setup.")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     var body: some View {
         Form {
             // Explanations are SUBTITLES of the control they explain — a second `Text` in the
@@ -105,63 +179,10 @@ struct ConfigurationView: View {
             // used to be rows of their own, each with a separator above it, so a section read as a
             // stack of paragraphs with the controls lost between them. Notes about a whole section
             // go in its footer, outside the box. See `subtitle(_:)` for why they're styled by hand.
-            Section {
-                Picker(selection: Binding(
-                    get: { bottle.settings.engineProfile ?? .offline },
-                    set: { profile in
-                        // Routed through the model rather than written straight to the binding:
-                        // choosing Online may need to create that engine first, and the switch has
-                        // to be refused while the game is running.
-                        switchingEngine = true
-                        engineError = nil
-                        Task {
-                            engineError = await model.setEngineProfile(profile, for: bottle)
-                            switchingEngine = false
-                        }
-                    })) {
-                    ForEach(EngineProfile.allCases) { Text($0.label).tag($0) }
-                } label: {
-                    Text("Play mode")
-                    subtitle((bottle.settings.engineProfile ?? .offline).detail)
-                }
-                .disabled(switchingEngine)
-
-                if switchingEngine {
-                    Text("Setting up…").font(.caption).foregroundStyle(.secondary)
-                }
-                if let engineError {
-                    StatusNote(engineError)
-                }
-
-                if (bottle.settings.engineProfile ?? .offline) == .online {
-                    // (No Divider above this: a grouped Form draws one as an empty row.)
-                    LabeledContent {
-                        Button(switchingEngine ? "Working…" : "Reset Online Engine") {
-                            switchingEngine = true
-                            engineError = nil
-                            Task {
-                                let ok = await model.resetOnlineEngine()
-                                engineError = ok ? nil : "Quit Steam and any running game first."
-                                switchingEngine = false
-                            }
-                        }
-                        .disabled(switchingEngine)
-                    } label: {
-                        Text("Online engine")
-                        subtitle("Restores a fresh copy from the offline engine if online play stops "
-                             + "working. Takes about a second and never touches your offline setup.")
-                    }
-                }
-            } header: {
-                Text("Engine")
-            } footer: {
-                // Leading, explicitly: a macOS Form lays a multi-line footer out trailing-aligned,
-                // which left its second line hanging off the right edge.
-                Text("Both modes share this bottle — same games, same saves, same Steam login. "
-                     + "Only the engine differs, so online changes can't affect your offline setup.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if bottle.settings.usesDirectX12Engine {
+                directX12Section
+            } else {
+                playModeSection
             }
 
             // The shared-prefix note is the footer: it is about the whole section, and the header no
@@ -183,6 +204,8 @@ struct ConfigurationView: View {
                     Text("Backend")
                     subtitle(bottle.settings.graphics.detail)
                 }
+                // The DirectX 12 engine has one way to draw, and DXMT's DLLs crash its games.
+                .disabled(bottle.settings.usesDirectX12Engine)
 
                 if bottle.settings.graphics == .dxmt || bottle.settings.graphics == .d3dmetal {
                     Toggle("MetalFX upscaling", isOn: $bottle.settings.metalFX)

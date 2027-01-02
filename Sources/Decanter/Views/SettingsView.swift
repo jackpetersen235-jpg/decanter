@@ -31,14 +31,14 @@ struct SettingsView: View {
             }
 
             Section("Wine build for new bottles") {
-                if model.installations.isEmpty {
+                if model.defaultCandidates.isEmpty {
                     Text("No Wine builds detected.").foregroundStyle(.secondary)
                 } else {
                     Picker("Default", selection: Binding(
-                        get: { model.defaultInstallationID ?? model.installations.first?.id ?? "" },
+                        get: { model.defaultInstallation?.id ?? "" },
                         set: { model.defaultInstallationID = $0 }
                     )) {
-                        ForEach(model.installations) { installation in
+                        ForEach(model.defaultCandidates) { installation in
                             Text(installation.name).tag(installation.id)
                         }
                     }

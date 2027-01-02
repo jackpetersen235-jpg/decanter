@@ -104,6 +104,11 @@ enum Paths {
     static var onlineEngineLibraries: URL { onlineEngineRoot.appendingPathComponent("Libraries", isDirectory: true) }
     static var onlineEngineBin: URL { onlineEngineLibraries.appendingPathComponent("Wine/bin", isDirectory: true) }
 
+    /// The engine for DirectX 12 games (`DirectX12Engine`). Put there by hand; nothing downloads it.
+    static var directX12EngineRoot: URL { appSupport.appendingPathComponent("WineDX12", isDirectory: true) }
+    static var directX12EngineLibraries: URL { directX12EngineRoot.appendingPathComponent("Libraries", isDirectory: true) }
+    static var directX12EngineBin: URL { directX12EngineLibraries.appendingPathComponent("Wine/bin", isDirectory: true) }
+
     /// Persistent shader caches (DXMT). Survives launches so repeat shader-compilation stutter
     /// fades the more a game is played.
     static var shaderCacheRoot: URL { appSupport.appendingPathComponent("ShaderCache", isDirectory: true) }

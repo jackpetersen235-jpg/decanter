@@ -295,6 +295,25 @@ at the end of an engine install, when the app opens, and before each launch.
   the full package too, so that one is Wine).
 - `Decanter --verify` loads a decoder for real ("Movies in games can play").
 
+## DirectX 12 engine — Red Dead Redemption 2 (2027-01-01, Jack's Mac only)
+
+Read [`docs/DIRECTX12.md`](docs/DIRECTX12.md) first. A second Wine (`WineDX12/`, Sikarugir + Apple's D3DMetal),
+`EngineProfile.directX12`, used by one bottle with its own prefix and its own Steam.
+- ⚠️ **Never ship or commit anything from `WineDX12/`** (Apple's licence). The code is harmless without it.
+- ⚠️ **It is not a clone of the tuned engine.** Loop over `EngineProfile.switchable`, never `allCases`, for
+  anything that clones, resets, patches or offers engines. `DirectX12EngineTests` pins this.
+- Its Steam and the usual one can't both be signed in: Play quits the other first (`makeWayForSteam`).
+- Measured: Play to game window 100 s from a cold start; after the game ends, Rockstar's programs are
+  all gone within 30 s, so `isAnyGameRunning` needs no exceptions for them.
+- **Live on Jack's Mac since 2027-01-01**, both directions tested from the real app: usual Steam open, Play on Red
+  Dead → closed in 1 s, menu after 1 min 50 s; game closed → its Steam quit by itself within 75 s; Launch Steam with
+  Red Dead's Steam open → closed in 2 s. ⚠️ The first try at that last one was refused ("a game is still open"): Steam
+  runs `gldriverquery64`, `vulkandriverquery` and `hardwareupdater` for a second each while it starts, and they
+  counted as games. `GameScanner.steamOwnExecutables` now lists them. When something is wrongly
+  "a game", sample `ps -Ao comm=` every 50 ms during a Steam start; these are gone before you can look.
+- Spotted, not fixed: from a full stop, every `reg add` in `installGraphicsDriver` boots the prefix again (~3.5 s), so
+  Launch Steam on the shared bottle (7 games x 3 DLLs) takes ~95 s, most of it that. One `reg import` would do it all.
+
 ## Sharing with someone else
 
 `Scripts/package-for-friend.sh` → `~/coding/Releases/Decanter/Decanter-<version>.zip` (~20 MB; engine

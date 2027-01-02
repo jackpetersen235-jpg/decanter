@@ -44,14 +44,22 @@ enum EngineProfile: String, Codable, CaseIterable, Identifiable {
     case online
     /// A separate copy for old 32-bit titles, so experiments aimed at them cannot affect the above.
     case legacy
+    /// A different Wine with Apple's D3DMetal, for DirectX 12 games. Not a copy of the above, so a
+    /// bottle is made for it and stays on it. See `DirectX12Engine`.
+    case directX12
 
     var id: String { rawValue }
+
+    /// The profiles that are copies of the tuned engine, which a bottle can switch between freely
+    /// and Decanter can make or reset. Everything except DirectX 12.
+    static let switchable = allCases.filter { $0 != .directX12 }
 
     var label: String {
         switch self {
         case .offline: return "Offline (tuned for single-player)"
         case .online:  return "Online (multiplayer)"
         case .legacy:  return "Legacy (old 32-bit games)"
+        case .directX12: return "DirectX 12"
         }
     }
 
@@ -64,6 +72,7 @@ enum EngineProfile: String, Codable, CaseIterable, Identifiable {
         case .offline: return "Offline"
         case .online:  return "Online"
         case .legacy:  return "Legacy"
+        case .directX12: return "DirectX 12"
         }
     }
 
@@ -72,6 +81,7 @@ enum EngineProfile: String, Codable, CaseIterable, Identifiable {
         case .offline: return "The engine your games are tuned on. Best framerate, no online changes."
         case .online:  return "A separate copy for playing with friends. Changes here can't affect offline."
         case .legacy:  return "A separate copy for pre-2010 games. Experiment freely — it can't affect the others."
+        case .directX12: return "A separate engine with Apple's graphics layer, for games that need DirectX 12."
         }
     }
 
@@ -81,6 +91,7 @@ enum EngineProfile: String, Codable, CaseIterable, Identifiable {
         case .offline: return Paths.wineEngineBin
         case .online:  return Paths.onlineEngineBin
         case .legacy:  return Paths.legacyEngineBin
+        case .directX12: return Paths.directX12EngineBin
         }
     }
 }
@@ -273,6 +284,9 @@ struct BottleSettings: Codable, Equatable {
     /// saved before this property existed has no such key, and a non-optional would make the whole
     /// array fail to decode. `nil` means "offline", so existing bottles keep their behaviour.
     var engineProfile: EngineProfile? = nil
+
+    /// Whether this bottle belongs to the separate DirectX 12 engine (`DirectX12Engine`).
+    var usesDirectX12Engine: Bool { engineProfile == .directX12 }
 
     /// Steam AppID, used to set SteamAppId/SteamGameId when `directExecutable` is used.
     var steamAppID: String? = nil

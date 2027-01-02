@@ -29,6 +29,7 @@ enum Uninstaller {
             ("Wine engine — offline", Paths.wineEngineRoot),
             ("Wine engine — online", Paths.onlineEngineRoot),
             ("Wine engine — legacy", Paths.legacyEngineRoot),
+            ("Wine engine — DirectX 12", Paths.directX12EngineRoot),
             ("Bottles (installed games, saves, settings)", Paths.bottlesRoot),
             ("Shader cache", Paths.shaderCacheRoot),
             ("Downloads (installers)", Paths.downloads),
