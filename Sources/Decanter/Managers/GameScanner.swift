@@ -80,6 +80,11 @@ enum GameScanner {
         "steam.exe", "steamsetup.exe", "steamwebhelper.exe", "steamservice.exe",
         "steamerrorreporter.exe", "steamerrorreporter64.exe", "steamsysinfo.exe",
         "gameoverlayui.exe", "gameoverlayui64.exe",
+        // In Steam\bin: short checks it runs while starting, and helpers it runs beside a game.
+        "gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe",
+        "vulkandriverquery64.exe", "hardwareupdater.exe", "steamxboxutil.exe",
+        "steamxboxutil64.exe", "steam_monitor.exe", "x86launcher.exe", "x64launcher.exe",
+        "fossilize-replay.exe", "fossilize-replay64.exe", "writeminidump.exe",
     ]
 
     /// True for one of `steamOwnExecutables`, given a Windows (`C:\…`) or macOS path.

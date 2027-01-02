@@ -75,4 +75,16 @@ final class QuitSteamReachTests: XCTestCase {
         XCTAssertTrue(AppModel.isWineHelper(#"C:\windows\system32\services.exe"#))
         XCTAssertFalse(AppModel.isWineHelper(#"C:\Program Files (x86)\Steam\steamapps\common\Mycelium\Mycelium.exe"#))
     }
+
+    /// Steam runs its graphics checks and hardwareupdater for a second or less each while it starts
+    /// (measured 2027-01-01). Play on a game with its own Steam, pressed just then, was refused with
+    /// "a game or installer is still open". The others here are Steam's too, run now and then.
+    func testSteamsStartupChecksAreNotCountedAsAGame() {
+        let checks = ["gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe",
+                      "vulkandriverquery64.exe", "hardwareupdater.exe", "steamxboxutil64.exe",
+                      "x64launcher.exe", "fossilize-replay64.exe"]
+        for check in checks {
+            XCTAssertTrue(AppModel.isWineHelper(#"C:\Program Files (x86)\Steam\bin\"# + check), check)
+        }
+    }
 }
